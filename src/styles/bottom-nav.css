@@ -137,7 +137,7 @@ body:has(.site[data-bottom-nav]) .toasts {
     font-size: 13.8px;
   }
 
-  .bottom-nav-item svg { width: 19.55px; height: 19.55px; }
+  .bottom-nav-item svg { flex: none; width: 19.55px; height: 19.55px; }
   .bottom-nav-item:is(:hover, [aria-current='page'], [aria-expanded='true']) {
     background: var(--c-surface-alt);
   }

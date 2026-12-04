@@ -6,11 +6,13 @@ import { useLocation, useNavigationType } from 'react-router-dom';
 // filters on the same page (which replaces the address) keeps the place.
 //
 // Positions are kept per history entry for this tab (sessionStorage), so they also
-// survive a reload. Pages draw from cached data (useAsync keys), so the content is
+// survive a reload. An entry is its history key and its page: every page opened by typing
+// its address (or from another site) gets the same key ("default"), so the key alone
+// would carry one page's position over to the next. Pages draw from cached data (useAsync keys), so the content is
 // already the right height when the position is restored; if it is still growing, the
 // restore keeps trying for a moment and stops as soon as the visitor scrolls themselves.
 
-const STORAGE_KEY = 'kitaab_scroll_v1';
+const STORAGE_KEY = 'kitaab_scroll_v2';
 const MAX_ENTRIES = 60;
 const positions = new Map();
 // How each entry was reached, for "Continue shopping" on the cart page.
@@ -91,7 +93,8 @@ export function previousPage(key) {
 export function useScrollMemory() {
   const { key, pathname } = useLocation();
   const type = useNavigationType();
-  const current = useRef(key);
+  const entry = `${key} ${pathname}`;
+  const current = useRef(entry);
 
   // Noted while rendering (the layout renders before the page inside it), so the cart
   // page can already read it. Writing it again on a second render changes nothing.
@@ -110,22 +113,22 @@ export function useScrollMemory() {
   // Place the page: back/forward restores, a new page starts at the top.
   useLayoutEffect(() => {
     const from = shownPath;
-    current.current = key;
+    current.current = entry;
     shownPath = pathname;
-    if (type === 'POP' && positions.has(key)) return restore(positions.get(key));
+    if (type === 'POP' && positions.has(entry)) return restore(positions.get(entry));
     if (type === 'REPLACE' && from === pathname) return undefined;
     if (from !== pathname || type === 'PUSH') scrollToY(0);
     return undefined;
-  }, [key, pathname, type]);
+  }, [entry, pathname, type]);
 
   // Note the position of this entry as the visitor scrolls.
   useEffect(() => {
     // A scroll caused by the next page replacing this one is not this page's position.
     const onScroll = () => {
-      if (current.current === key) record(key, window.scrollY);
+      if (current.current === entry) record(entry, window.scrollY);
     };
     const onHide = () => {
-      if (current.current === key) record(key, window.scrollY);
+      if (current.current === entry) record(entry, window.scrollY);
       persist();
     };
     window.addEventListener('scroll', onScroll, { passive: true });
@@ -135,5 +138,5 @@ export function useScrollMemory() {
       window.removeEventListener('pagehide', onHide);
       persist();
     };
-  }, [key]);
+  }, [entry]);
 }
