@@ -1291,8 +1291,9 @@ check('checkout: one Place order button', (await page.$$eval('main .btn-primary'
     await page.screenshot({ path: path.join(SHOTS, 'admin-shipping-light-1280.png'), fullPage: true });
 
     const xbOrder = (await one(`select id from public.orders where payment_method = 'cod' and status in ('confirmed', 'paid') order by created_at desc limit 1`)).id;
-    // Process orders lists single-book orders unless Clubbed is chosen (as on ShopDeck).
-    const itemsOf = async (id) => ((await one(`select item_count from public.orders where id = $1`, [id])).item_count > 1 ? '&items=clubbed' : '');
+    // Process orders lists single-book orders unless Clubbed is chosen (two or more
+    // different books, as ShopDeck's clubs).
+    const itemsOf = async (id) => ((await one(`select count(*)::int as n from public.order_items where order_id = $1`, [id])).n > 1 ? '&items=clubbed' : '');
     const xbItems = await itemsOf(xbOrder);
     await gotoA(page, `/admin/orders?pay=cod${xbItems}`);
     check('admin orders: summary numbers show orders to ship', await page.waitForFunction(() => [...document.querySelectorAll('.ap-stat')].some((c) => /Total non-dispatched orders/.test(c.textContent) && /[1-9]/.test(c.querySelector('.ap-stat-value')?.textContent ?? '')), { timeout: 6000 }).then(() => true).catch(() => false));
@@ -1605,8 +1606,73 @@ check('checkout: one Place order button', (await page.$$eval('main .btn-primary'
         (await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /1 parcel booked again/.test(t.textContent)), { timeout: 8000 }).then(() => true).catch(() => false)) &&
           (await one(`select status from public.shipments where order_id = $1 and kind = 'forward' and status <> 'cancelled'`, [failedOrder]))?.status === 'booked',
       );
+      // Group By SKU ID (ShopDeck's two lists): the books on the left, the chosen book's
+      // orders on the right; ticking a book ticks its orders.
       await gotoA(page, `/admin/orders?group=sku&q=${failedNumber}`);
-      check('admin orders: Group By SKU ID shows the orders under their SKU', await page.waitForFunction(() => /SKU ID:/.test(document.querySelector('.ap-group-row')?.innerText ?? ''), { timeout: 6000 }).then(() => true).catch(() => false));
+      check(
+        'admin orders: Group By SKU ID lists the book with its order count',
+        await page.waitForFunction(() => /SKU ID:/.test(document.querySelector('.ap-sku-card')?.innerText ?? '') && /Orders:\s*01/.test(document.querySelector('.ap-sku-card')?.innerText ?? ''), { timeout: 6000 }).then(() => true).catch(() => false),
+      );
+      check(
+        "admin orders: Group By SKU ID shows the book's orders next to it",
+        await page
+          .waitForFunction((n) => [...document.querySelectorAll('.ap-sku-order .ap-order-link')].some((a) => a.textContent.replace(/\D/g, '').replace(/^0+/, '') === n), { timeout: 6000 }, String(failedNumber))
+          .then(() => true)
+          .catch(() => false),
+      );
+      await page.click('.ap-sku-card .pick input');
+      check(
+        'admin orders: ticking a book selects its orders',
+        await page.waitForFunction(() => /1 order selected/.test(document.querySelector('.ap-bulkbar')?.innerText ?? '') && document.querySelector('.ap-sku-order .pick input')?.checked, { timeout: 4000 }).then(() => true).catch(() => false),
+      );
+      await page.screenshot({ path: path.join(SHOTS, 'admin-orders-group-sku-1280.png'), fullPage: true });
+      await page.setViewport({ width: 375, height: 800 });
+      check('admin orders at 375px: Group By SKU ID has no sideways scrolling', (await overflow(page)) <= 0, await overflow(page));
+      await page.screenshot({ path: path.join(SHOTS, 'admin-orders-group-sku-375.png'), fullPage: true });
+      await page.setViewport({ width: 1280, height: 900 });
+
+      // Clubbed: an order of two different books shows as ShopDeck's club, one row per
+      // book under a "Clubbed Orders" header, the buttons on the first row only.
+      const pair = (await db.query(`select id from public.books where is_visible and stock_quantity >= 1 order by stock_quantity desc limit 2`)).rows;
+      const clubOrder = (
+        await asRole(db, { role: 'authenticated', sub: USERS['reader@example.com'].id }, (tx) =>
+          tx.query(`select public.create_order($1::jsonb, $2::jsonb, 'cod') as id`, [
+            JSON.stringify(pair.map((b) => ({ book_id: b.id, quantity: 1 }))),
+            JSON.stringify({ name: 'Asha Rao', phone: '9876543210', address: '12 MG Road', city: 'Udaipur', state: 'Rajasthan', pincode: '313001' }),
+          ]),
+        )
+      ).rows[0].id;
+      const clubNumber = (await one(`select order_number from public.orders where id = $1`, [clubOrder])).order_number;
+      await gotoA(page, `/admin/orders?items=clubbed&q=${clubNumber}`);
+      check(
+        'admin orders: Clubbed shows the order as a club of two sub-orders',
+        await page
+          .waitForFunction(
+            () => {
+              const club = document.querySelector('.ap-club');
+              return Boolean(club) && /Clubbed Orders/.test(club.innerText) && /Sub-Orders\s*02/.test(club.innerText) && club.querySelectorAll('.ap-club-row').length === 2 && club.querySelectorAll('.ap-club-row .ap-col-actions').length === 1;
+            },
+            { timeout: 6000 },
+          )
+          .then(() => true)
+          .catch(() => false),
+      );
+      check('admin orders: the Clubbed count counts the books', /Clubbed \([2-9]|Clubbed \([1-9][0-9]/.test(await page.$eval('.ap-stage-tools', (t) => t.innerText).catch(() => '')));
+      check('admin orders: Group By SKU ID is off in the Clubbed view', await page.$eval('.ap-chip-off', (c) => /Group By SKU ID/.test(c.textContent)).catch(() => false));
+      await page.click('.ap-club-row .pick input');
+      check(
+        'admin orders: ticking one book of a club ticks the whole club',
+        await page.waitForFunction(() => [...document.querySelectorAll('.ap-club .pick input')].every((i) => i.checked), { timeout: 4000 }).then(() => true).catch(() => false),
+      );
+      await page.screenshot({ path: path.join(SHOTS, 'admin-orders-clubbed-1280.png'), fullPage: true });
+      await page.setViewport({ width: 375, height: 800 });
+      check('admin orders at 375px: Clubbed has no sideways scrolling', (await overflow(page)) <= 0, await overflow(page));
+      await page.screenshot({ path: path.join(SHOTS, 'admin-orders-clubbed-375.png'), fullPage: true });
+      await page.setViewport({ width: 1280, height: 900 });
+      await gotoA(page, `/admin/orders?q=${clubNumber}`);
+      check('admin orders: Single leaves the clubbed order out', await page.waitForFunction(() => /No orders match these filters/.test(document.body.innerText), { timeout: 6000 }).then(() => true).catch(() => false));
+      await gotoA(page, `/admin/orders?q=${failedNumber}`);
+      await page.waitForFunction((n) => [...document.querySelectorAll('.ap-orders-table .ap-order-link')].some((a) => a.textContent.replace(/\D/g, '').replace(/^0+/, '') === n), { timeout: 6000 }, String(failedNumber)).catch(() => null);
       // Call status: the Edit link under the customer opens ShopDeck's pop-up.
       await inRow('Edit');
       check('admin orders: Edit under the customer opens the call status pop-up', await waitSel(page, '.ap-dialog #call-status', 4000));

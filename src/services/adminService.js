@@ -294,7 +294,7 @@ async function notedOrderIds() {
 
 // The same filters for the list and for its counts. ids: only these orders (null = any);
 // skip: never these.
-function filtered(query, f, ids, skip, { items = f.items, delayed = f.delayed } = {}) {
+function filtered(query, f, ids, skip, { items = f.items, delayed = f.delayed, lines = null } = {}) {
   const statuses = tabStatuses(f);
   if (statuses) query = query.in('status', statuses);
   if (ids) query = query.in('id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']);
@@ -319,9 +319,35 @@ function filtered(query, f, ids, skip, { items = f.items, delayed = f.delayed } 
   if (f.coupon === 'yes') query = query.gt('discount_total', 0);
   if (f.coupon === 'no') query = query.eq('discount_total', 0);
   if (delayed) query = query.lt('created_at', delayedBefore());
-  if (items === 'single') query = query.eq('item_count', 1);
-  if (items === 'clubbed') query = query.gt('item_count', 1);
+  // Single: one book (any number of copies). Clubbed: two or more different books.
+  if (items === 'single') query = lines?.single.length ? query.or(`item_count.eq.1,id.in.(${lines.single.join(',')})`) : query.eq('item_count', 1);
+  if (items === 'clubbed') query = query.in('id', lines?.clubbed.length ? lines.clubbed : [NO_ORDER]);
   return query;
+}
+
+const NO_ORDER = '00000000-0000-0000-0000-000000000000';
+
+// How many different books each order of several copies holds, for the Single / Clubbed
+// split. ShopDeck makes one order per product and clubs a customer's orders into one
+// parcel; here an order of several different books is that parcel, each book one of its
+// sub-orders. Orders of one copy are always single, so only the others are looked at.
+async function bookLines(f) {
+  let query = supabase.from('orders').select('id, order_items(sku)').gt('item_count', 1);
+  const statuses = tabStatuses(f);
+  if (statuses) query = query.in('status', statuses);
+  const rows = unwrap(await query.order('created_at', { ascending: false }).limit(1000)).data ?? [];
+  const count = Object.fromEntries(rows.map((r) => [r.id, r.order_items?.length ?? 0]));
+  return {
+    count,
+    single: rows.filter((r) => count[r.id] < 2).map((r) => r.id),
+    clubbed: rows.filter((r) => count[r.id] >= 2).map((r) => r.id),
+  };
+}
+
+// The books (sub-orders) in the clubbed orders a query matches.
+async function subOrderCount(query, lines) {
+  const rows = unwrap(await query.limit(1000)).data ?? [];
+  return rows.reduce((n, r) => n + (lines?.count[r.id] ?? 1), 0);
 }
 
 // The most orders one "Print all" or "Group by SKU" works on at once.
@@ -332,7 +358,7 @@ export const ADMIN_ALL_LIMIT = 300;
 // under the same filters.
 export async function adminListOrders(f) {
   const toShip = f.view === 'process' && f.tab === 'to_ship';
-  const [parcelIds, stageIds, dupIds, itemIds, customerIds, notedIds, called] = await Promise.all([
+  const [parcelIds, stageIds, dupIds, itemIds, customerIds, notedIds, called, lines] = await Promise.all([
     parcelOrderIds(f),
     toShip && f.stage ? supabase.rpc('admin_fulfilment_order_ids', { p_stage: f.stage }).then((r) => idsFrom(unwrap(r).data)) : null,
     ['yes', 'no'].includes(f.dup) ? supabase.rpc('admin_duplicate_order_ids').then((r) => idsFrom(unwrap(r).data)) : null,
@@ -340,19 +366,22 @@ export async function adminListOrders(f) {
     customerTypeIds(f),
     ['yes', 'no'].includes(f.remarks) ? notedOrderIds() : null,
     callStatusIds(f),
+    bookLines(f),
   ]);
   const ids = intersect([parcelIds, stageIds, f.dup === 'yes' ? dupIds : null, itemIds, customerIds, f.remarks === 'yes' ? notedIds : null, called.only]);
   const skip = [...(f.dup === 'no' ? dupIds : []), ...(f.remarks === 'no' ? notedIds : []), ...called.skip];
   const from = f.all ? 0 : f.page * ADMIN_PAGE_SIZE;
   const size = f.all ? ADMIN_ALL_LIMIT : ADMIN_PAGE_SIZE;
-  const count = (opts) => headCount(filtered(ordersCount(), f, ids, skip, opts));
+  const count = (opts) => headCount(filtered(ordersCount(), f, ids, skip, { lines, ...opts }));
+  // Clubbed counts its sub-orders (books), as ShopDeck does: Clubbed (29) for 13 parcels.
+  const subOrders = (opts) => subOrderCount(filtered(supabase.from('orders').select('id'), f, ids, skip, { lines, items: 'clubbed', ...opts }), lines);
   const [list, single, clubbed, delayed] = await Promise.all([
-    filtered(supabase.from('orders').select(ORDER_COLUMNS, { count: 'exact' }), f, ids, skip)
+    filtered(supabase.from('orders').select(ORDER_COLUMNS, { count: 'exact' }), f, ids, skip, { lines })
       .order(cancelledTab(f) ? 'cancelled_at' : 'created_at', { ascending: f.sort === 'oldest', nullsFirst: false })
       .range(from, from + size - 1),
     count({ items: 'single' }),
-    count({ items: 'clubbed' }),
-    count({ delayed: true }),
+    subOrders(),
+    f.items === 'clubbed' ? subOrders({ delayed: true }) : count({ delayed: true }),
   ]);
   const { data, count: total } = unwrap(list);
   const orders = data ?? [];

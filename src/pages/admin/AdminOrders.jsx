@@ -37,6 +37,7 @@ import DelhiveryPickup from '../../components/admin/DelhiveryPickup';
 import HoverHint from '../../components/admin/HoverHint';
 import DateRange from '../../components/admin/DateRange';
 import DocumentPreview from '../../components/admin/DocumentPreview';
+import SkuGroups from '../../components/admin/SkuGroups';
 import { downloadCsv } from '../../utils/csv';
 
 const NUMERIC_SEARCH = ['order', 'phone', 'min_qty', 'max_qty'];
@@ -89,13 +90,6 @@ function parcelSize(parcel) {
     </span>
   ));
 }
-
-// Orders grouped by the books in them (Group By SKU ID).
-const skuKey = (order) =>
-  order.order_items
-    .map((i) => i.sku)
-    .sort()
-    .join(' + ');
 
 // ---------- Cancelled tab ----------
 
@@ -357,10 +351,14 @@ function useTip(stage) {
   return [hidden, hide];
 }
 
-function OrderRow({ order, mode, now, selectable, picked, customerOrders, productCodes, working, onPick, onOpen, onNotes, onCall, onCancel, onStage, onPrint, onRegenerate, onPhone }) {
+// One order, or (club) one book of a clubbed order: ShopDeck draws each sub-order of a
+// club as its own row, joined by a line, with the customer, parcel and buttons on the
+// first row only.
+function OrderRow({ order, mode, now, selectable, picked, customerOrders, productCodes, working, club = null, onPick, onOpen, onNotes, onCall, onCancel, onStage, onPrint, onRegenerate, onPhone }) {
   const note = fulfilmentOf(order)?.note;
-  const first = order.order_items[0];
-  const more = order.order_items.length - 1;
+  const first = club ? club.item : order.order_items[0];
+  const more = club ? 0 : order.order_items.length - 1;
+  const rest = Boolean(club && !club.first);
   const total = Number(order.total ?? order.subtotal ?? 0);
   const cod = order.payment_method === 'cod';
   const toCollect = cod ? Math.max(0, total - Number(order.amount_paid ?? 0)) : 0;
@@ -460,14 +458,19 @@ function OrderRow({ order, mode, now, selectable, picked, customerOrders, produc
   }
 
   return (
-    <tr data-picked={picked || undefined}>
+    <tr data-picked={picked || undefined} className={club ? 'ap-club-row' : undefined} data-rest={rest || undefined}>
       <td className="ap-col-pick">
         {selectable && (
           <label className="pick">
             <input type="checkbox" checked={picked} onChange={() => onPick(order.id)} />
-            <span className="visually-hidden">Select {formatOrderNumber(order.order_number)}</span>
+            <span className="visually-hidden">
+              Select {formatOrderNumber(order.order_number)}
+              {club && `, ${first.title}`}
+            </span>
           </label>
         )}
+        {club && !club.first && <span className="ap-club-line" data-up="" aria-hidden="true" />}
+        {club && !club.last && <span className="ap-club-line" aria-hidden="true" />}
       </td>
       <td className="ap-col-order" data-label="Order">
         {waiting && mode !== 'pending' && (
@@ -479,11 +482,13 @@ function OrderRow({ order, mode, now, selectable, picked, customerOrders, produc
         <span className="ap-cell-meta">{ago(order.created_at, now)}</span>
         <span className="ap-cell-meta tnum">{dateTime.format(created).replace(',', '')}</span>
         <span className="ap-cell-meta">{ORIGINS[order.origin] ?? 'Website'}</span>
-        <button type="button" className="ap-order-link" onClick={() => onOpen(order.id)}>
-          {formatOrderNumber(order.order_number)}
-        </button>
-        {order.is_test && <span className="ap-badge">Test order</span>}
-        {note && (
+        {!club && (
+          <button type="button" className="ap-order-link" onClick={() => onOpen(order.id)}>
+            {formatOrderNumber(order.order_number)}
+          </button>
+        )}
+        {order.is_test && !rest && <span className="ap-badge">Test order</span>}
+        {note && !rest && (
           <span className="ap-note" title={note}>
             <NotePencil size={14} aria-label="Note" />
             <span className="ap-clamp">{note}</span>
@@ -516,122 +521,138 @@ function OrderRow({ order, mode, now, selectable, picked, customerOrders, produc
             <dt>
               <HoverHint tip="Final Selling Price">FSP</HoverHint>
             </dt>
-            <dd>{formatPrice(total)}</dd>
+            <dd>{formatPrice(club ? Number(first.unit_price) * first.quantity : total)}</dd>
           </div>
-          <div>
-            <dt>
-              <HoverHint
-                tip={
-                  <>
-                    Coupon &amp; offer discount: {formatPrice(order.discount_total ?? 0)}
-                    <br />
-                    Total discount: {formatPrice(order.discount_total ?? 0)}
-                  </>
-                }
-              >
-                Total discount
-              </HoverHint>
-            </dt>
-            <dd>{formatPrice(order.discount_total ?? 0)}</dd>
-          </div>
-          <div>
-            <dt>
-              <HoverHint
-                tip={
-                  <>
-                    Amount to Collect
-                    {cod && Number(order.amount_paid ?? 0) > 0 && (
+          {!rest && (
+            <>
+              <div>
+                <dt>
+                  <HoverHint
+                    tip={
                       <>
+                        {club && <>For the whole parcel ({plural(club.count, 'book')})<br /></>}
+                        Coupon &amp; offer discount: {formatPrice(order.discount_total ?? 0)}
                         <br />
-                        Paid online: {formatPrice(order.amount_paid)}
+                        Total discount: {formatPrice(order.discount_total ?? 0)}
                       </>
-                    )}
-                  </>
-                }
-              >
-                Amt. to collect
-              </HoverHint>
-            </dt>
-            <dd>{formatPrice(toCollect)}</dd>
-          </div>
+                    }
+                  >
+                    Total discount
+                  </HoverHint>
+                </dt>
+                <dd>{formatPrice(order.discount_total ?? 0)}</dd>
+              </div>
+              <div>
+                <dt>
+                  <HoverHint
+                    tip={
+                      <>
+                        Amount to Collect{club && ` for the whole parcel (${plural(club.count, 'book')})`}
+                        {cod && Number(order.amount_paid ?? 0) > 0 && (
+                          <>
+                            <br />
+                            Paid online: {formatPrice(order.amount_paid)}
+                          </>
+                        )}
+                      </>
+                    }
+                  >
+                    Amt. to collect
+                  </HoverHint>
+                </dt>
+                <dd>{formatPrice(toCollect)}</dd>
+              </div>
+            </>
+          )}
         </dl>
       </td>
-      <td className="ap-col-customer" data-label="Customer">
-        <span className="tnum">
-          <button type="button" className="ap-text-link" title="Show this customer's orders" onClick={() => onPhone(order.shipping_phone)}>
-            {order.shipping_phone}
-          </button>{' '}
-          {customerOrders != null &&
-            (customerOrders >= 2 ? (
-              <span className="ap-badge ap-badge-sm" data-tone="ok" title={`${customerOrders} orders from this number`}>
-                Repeat · {customerOrders}
-              </span>
-            ) : (
-              <span className="ap-badge ap-badge-sm">New</span>
-            ))}
-        </span>
-        <span className="ap-strong">{order.shipping_name}</span>
-        <HoverHint className="ap-cell-meta ap-clamp ap-clamp-1 ap-hint-plain" tip={`${order.shipping_address}, ${order.shipping_city}, ${order.shipping_state} - ${order.shipping_pincode}`}>
-          {order.shipping_address}, {order.shipping_city}, {order.shipping_state} {order.shipping_pincode}
-        </HoverHint>
-        {mode !== 'track' && <span className="ap-cell-meta">Call Status: {callStatusLabel(order)}</span>}
-        {mode !== 'track' && fulfilmentOf(order)?.call_remarks && <span className="ap-cell-meta ap-clamp">“{fulfilmentOf(order).call_remarks}”</span>}
-        {mode !== 'track' && (
-          <button type="button" className="ap-text-link ap-edit-link" onClick={() => onCall(order)}>
-            Edit
-          </button>
-        )}
-      </td>
-      <td data-label="Shipping">
-        {parcel ? (
-          <>
-            {parcel.awb_number ? (
+      {rest ? (
+        <>
+          <td className="ap-club-empty" />
+          <td className="ap-club-empty" />
+          {waiting && <td className="ap-club-empty" />}
+          <td className="ap-club-empty" />
+        </>
+      ) : (
+        <>
+          <td className="ap-col-customer" data-label="Customer">
+            <span className="tnum">
+              <button type="button" className="ap-text-link" title="Show this customer's orders" onClick={() => onPhone(order.shipping_phone)}>
+                {order.shipping_phone}
+              </button>{' '}
+              {customerOrders != null &&
+                (customerOrders >= 2 ? (
+                  <span className="ap-badge ap-badge-sm" data-tone="ok" title={`${customerOrders} orders from this number`}>
+                    Repeat · {customerOrders}
+                  </span>
+                ) : (
+                  <span className="ap-badge ap-badge-sm">New</span>
+                ))}
+            </span>
+            <span className="ap-strong">{order.shipping_name}</span>
+            <HoverHint className="ap-cell-meta ap-clamp ap-clamp-1 ap-hint-plain" tip={`${order.shipping_address}, ${order.shipping_city}, ${order.shipping_state} - ${order.shipping_pincode}`}>
+              {order.shipping_address}, {order.shipping_city}, {order.shipping_state} {order.shipping_pincode}
+            </HoverHint>
+            {mode !== 'track' && <span className="ap-cell-meta">Call Status: {callStatusLabel(order)}</span>}
+            {mode !== 'track' && fulfilmentOf(order)?.call_remarks && <span className="ap-cell-meta ap-clamp">“{fulfilmentOf(order).call_remarks}”</span>}
+            {mode !== 'track' && (
+              <button type="button" className="ap-text-link ap-edit-link" onClick={() => onCall(order)}>
+                Edit
+              </button>
+            )}
+          </td>
+          <td data-label="Shipping">
+            {parcel ? (
               <>
-                <span className="ap-cell-meta">
-                  AWB:{' '}
-                  <a className="ap-text-link tnum" href={trackingUrl(parcel)} target="_blank" rel="noopener noreferrer">
-                    {parcel.awb_number}
-                  </a>
-                </span>
-                <span className="ap-cell-meta ap-track">
-                  Track:{' '}
-                  <a className="ap-text-link" href={trackingUrl(parcel)} target="_blank" rel="noopener noreferrer">
-                    Link
-                  </a>
-                  <button type="button" className="ap-icon-button ap-copy" aria-label={`Copy the tracking link of ${formatOrderNumber(order.order_number)}`} onClick={copyTracking}>
-                    <Copy size={14} aria-hidden="true" />
-                  </button>
-                </span>
+                {parcel.awb_number ? (
+                  <>
+                    <span className="ap-cell-meta">
+                      AWB:{' '}
+                      <a className="ap-text-link tnum" href={trackingUrl(parcel)} target="_blank" rel="noopener noreferrer">
+                        {parcel.awb_number}
+                      </a>
+                    </span>
+                    <span className="ap-cell-meta ap-track">
+                      Track:{' '}
+                      <a className="ap-text-link" href={trackingUrl(parcel)} target="_blank" rel="noopener noreferrer">
+                        Link
+                      </a>
+                      <button type="button" className="ap-icon-button ap-copy" aria-label={`Copy the tracking link of ${formatOrderNumber(order.order_number)}`} onClick={copyTracking}>
+                        <Copy size={14} aria-hidden="true" />
+                      </button>
+                    </span>
+                  </>
+                ) : (
+                  <span className="status" data-status={parcel.needs_check && parcel.status === 'failed' ? 'exception' : parcel.status}>
+                    {parcelState}
+                  </span>
+                )}
+                {parcel.total_charges != null && (
+                  <span className="ap-cell-meta">
+                    <HoverHint tip={parcelSize(parcel)}>Charge: {formatPrice(parcel.total_charges)}</HoverHint>
+                  </span>
+                )}
+                <HoverHint className="ap-cell-meta ap-clamp ap-clamp-1 ap-hint-plain" tip={parcel.courier_name ?? CARRIER_NAMES[carrierOf(parcel)]}>
+                  Partner: {parcel.courier_name ?? CARRIER_NAMES[carrierOf(parcel)]}
+                </HoverHint>
               </>
             ) : (
-              <span className="status" data-status={parcel.needs_check && parcel.status === 'failed' ? 'exception' : parcel.status}>
-                {parcelState}
-              </span>
+              <span className="ap-cell-meta">No parcel yet</span>
             )}
-            {parcel.total_charges != null && (
-              <span className="ap-cell-meta">
-                <HoverHint tip={parcelSize(parcel)}>Charge: {formatPrice(parcel.total_charges)}</HoverHint>
-              </span>
-            )}
-            <HoverHint className="ap-cell-meta ap-clamp ap-clamp-1 ap-hint-plain" tip={parcel.courier_name ?? CARRIER_NAMES[carrierOf(parcel)]}>
-              Partner: {parcel.courier_name ?? CARRIER_NAMES[carrierOf(parcel)]}
-            </HoverHint>
-          </>
-        ) : (
-          <span className="ap-cell-meta">No parcel yet</span>
-        )}
-      </td>
-      {waiting && (
-        <td data-label="Dispatch & Delivery">
-          <span className="ap-cell-meta">Est. dispatch date:</span>
-          <span className={late ? 'ap-strong ap-late' : 'ap-strong'}>{dayMonth.format(shipBy)}</span>
-          <span className="ap-cell-meta">Est. delivery date:</span>
-          <span className="ap-strong">{dayMonth.format(deliverByOf(order.created_at))}</span>
-        </td>
+          </td>
+          {waiting && (
+            <td data-label="Dispatch & Delivery">
+              <span className="ap-cell-meta">Est. dispatch date:</span>
+              <span className={late ? 'ap-strong ap-late' : 'ap-strong'}>{dayMonth.format(shipBy)}</span>
+              <span className="ap-cell-meta">Est. delivery date:</span>
+              <span className="ap-strong">{dayMonth.format(deliverByOf(order.created_at))}</span>
+            </td>
+          )}
+          <td className="ap-col-actions">
+            <div className="ap-row-actions ap-row-actions-stack">{actions}</div>
+          </td>
+        </>
       )}
-      <td className="ap-col-actions">
-        <div className="ap-row-actions ap-row-actions-stack">{actions}</div>
-      </td>
     </tr>
   );
 }
@@ -657,7 +678,10 @@ function AdminOrders({ view = 'process' }) {
   const splitItems = process && ['to_ship', 'awb_failed'].includes(tab);
   const waitingTab = process && ['to_ship', 'awb_failed'].includes(tab);
   const items = splitItems ? (params.get('items') === 'clubbed' ? 'clubbed' : 'single') : ['single', 'clubbed'].includes(params.get('items')) ? params.get('items') : '';
-  const grouped = splitItems && params.get('group') === 'sku';
+  // Group By SKU ID works on single-book orders only (as on ShopDeck).
+  const grouped = splitItems && items === 'single' && params.get('group') === 'sku';
+  // Clubbed orders are drawn as ShopDeck's clubs: one row per book under a club header.
+  const clubView = items === 'clubbed' && tab !== 'cancelled';
   const filters = {
     view,
     tab,
@@ -972,22 +996,12 @@ function AdminOrders({ view = 'process' }) {
   const tabCounts = summary.data?.tabs ?? {};
   const busyAll = (name) => bulk.working === name;
 
-  // Group By SKU ID: the orders (all of them, up to ADMIN_ALL_LIMIT) in groups of the same books.
-  const groups = grouped
-    ? Object.values(
-        orders.reduce((acc, order) => {
-          const k = skuKey(order);
-          (acc[k] ??= { key: k, title: order.order_items[0]?.title ?? '', orders: [], copies: 0 }).orders.push(order);
-          acc[k].copies += order.item_count;
-          return acc;
-        }, {}),
-      ).sort((a, b) => b.orders.length - a.orders.length || a.key.localeCompare(b.key))
-    : null;
   const columns = 7 + (waitingTab || mode === 'pending' ? 1 : 0);
 
-  const rowOf = (order) => (
+  const rowOf = (order, club = null) => (
     <OrderRow
-      key={order.id}
+      key={club ? `${order.id}:${club.item.sku}` : order.id}
+      club={club}
       order={order}
       mode={mode}
       now={now}
@@ -1058,11 +1072,16 @@ function AdminOrders({ view = 'process' }) {
                   Delayed Order{result.data ? ` (${formatCount(result.data.delayed)})` : ''}
                 </button>
               )}
-              {splitItems && mode !== 'handover' && (
-                <button type="button" className="chip" aria-pressed={grouped} onClick={() => update({ group: grouped ? '' : 'sku' })}>
-                  Group By SKU ID
-                </button>
-              )}
+              {splitItems && mode !== 'handover' &&
+                (items === 'clubbed' ? (
+                  <HoverHint className="chip ap-chip-off" tip="Only applicable for Single-Order view">
+                    Group By SKU ID
+                  </HoverHint>
+                ) : (
+                  <button type="button" className="chip" aria-pressed={grouped} onClick={() => update({ group: grouped ? '' : 'sku' })}>
+                    Group By SKU ID
+                  </button>
+                ))}
               {mode === 'print' && (
                 <button type="button" className="btn btn-outline btn-sm" aria-busy={busyAll('all-slips') || undefined} onClick={() => printAll('slips')}>
                   {busyAll('all-slips') && <span className="spinner" aria-hidden="true" />}
@@ -1378,7 +1397,22 @@ function AdminOrders({ view = 'process' }) {
           </div>
         )}
 
-        {orders.length > 0 && mode !== 'cancelled' && (
+        {orders.length > 0 && grouped && (
+          <SkuGroups
+            orders={orders}
+            now={now}
+            selectable={selectable}
+            picked={picked}
+            setPicked={setPicked}
+            productCodes={result.data.productCodes ?? {}}
+            canCancel={canCancel}
+            onOpen={openSheet}
+            onNotes={setNoteFor}
+            onCancel={setCancelFor}
+          />
+        )}
+
+        {orders.length > 0 && mode !== 'cancelled' && !grouped && (
           <div className="ap-table-wrap">
             <table className="ap-table ap-orders-table">
               <thead>
@@ -1387,7 +1421,7 @@ function AdminOrders({ view = 'process' }) {
                     {pickable.length > 0 && (
                       <label className="pick">
                         <input type="checkbox" checked={allPicked} onChange={() => setPicked(allPicked ? new Set() : new Set(pickable.map((o) => o.id)))} />
-                        <span className="visually-hidden">Select every order {grouped ? 'listed' : 'on this page'}</span>
+                        <span className="visually-hidden">Select every order on this page</span>
                       </label>
                     )}
                   </th>
@@ -1405,47 +1439,42 @@ function AdminOrders({ view = 'process' }) {
                   <th>Action</th>
                 </tr>
               </thead>
-              {groups ? (
-                groups.map((group) => {
-                  const inGroup = group.orders.filter(selectable);
-                  const groupPicked = inGroup.length > 0 && inGroup.every((o) => picked.has(o.id));
+              {clubView ? (
+                orders.map((order) => {
+                  const ok = selectable(order);
+                  const items = order.order_items;
                   return (
-                    <tbody key={group.key} className="ap-group">
-                      <tr className="ap-group-row">
+                    <tbody key={order.id} className="ap-club">
+                      <tr className="ap-club-head" data-picked={picked.has(order.id) || undefined}>
                         <td className="ap-col-pick">
-                          {inGroup.length > 0 && (
+                          {ok && (
                             <label className="pick">
-                              <input
-                                type="checkbox"
-                                checked={groupPicked}
-                                onChange={() =>
-                                  setPicked((current) => {
-                                    const next = new Set(current);
-                                    for (const o of inGroup) {
-                                      if (groupPicked) next.delete(o.id);
-                                      else next.add(o.id);
-                                    }
-                                    return next;
-                                  })
-                                }
-                              />
-                              <span className="visually-hidden">Select every order of SKU {group.key}</span>
+                              <input type="checkbox" checked={picked.has(order.id)} onChange={() => togglePick(order.id)} />
+                              <span className="visually-hidden">Select the clubbed order {formatOrderNumber(order.order_number)}</span>
                             </label>
                           )}
                         </td>
                         <td colSpan={columns - 1}>
-                          <strong>SKU ID: {group.key}</strong>
-                          <span className="ap-cell-meta">
-                            {group.title} · {plural(group.orders.length, 'order')} · {plural(group.copies, 'copy', 'copies')}
-                          </span>
+                          <div className="ap-club-title">
+                            <h3>Clubbed Orders</h3>
+                            <span className="ap-club-id">
+                              ID:{' '}
+                              <button type="button" className="ap-text-link" onClick={() => openSheet(order.id)}>
+                                {formatOrderNumber(order.order_number)}
+                              </button>
+                            </span>
+                            <span className="ap-club-count">
+                              Sub-Orders <span className="ap-qty">{pad2(items.length)}</span>
+                            </span>
+                          </div>
                         </td>
                       </tr>
-                      {group.orders.map(rowOf)}
+                      {items.map((item, i) => rowOf(order, { item, first: i === 0, last: i === items.length - 1, count: items.length }))}
                     </tbody>
                   );
                 })
               ) : (
-                <tbody>{orders.map(rowOf)}</tbody>
+                <tbody>{orders.map((order) => rowOf(order))}</tbody>
               )}
             </table>
           </div>

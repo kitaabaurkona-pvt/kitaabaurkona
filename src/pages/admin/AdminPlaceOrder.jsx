@@ -568,8 +568,9 @@ function AdminPlaceOrder() {
           carrier={chosenCarrier}
           onBack={() => go(2)}
           onPlaced={(order) => {
-            // Process orders shows single-book orders unless Clubbed is chosen.
-            setPlaced({ ...order, clubbed: lines.reduce((n, l) => n + l.quantity, 0) > 1 });
+            // Process orders shows single-book orders unless Clubbed is chosen (two or
+            // more different books).
+            setPlaced({ ...order, clubbed: lines.length > 1 });
             go(4);
           }}
         />
