@@ -47,11 +47,14 @@ function record(key, y) {
 
 const scrollToY = (y) => window.scrollTo({ top: y, left: 0, behavior: 'instant' });
 
-// After the position is reached it is held a little longer: something above it (a
-// banner image, a row) may still settle by a few pixels, and the browser's scroll
-// anchoring would otherwise carry the page along with it. Anchoring is paused meanwhile.
+// After the position is reached it is held a little longer, while loading placeholders
+// (.skeleton) are still on the page, and again each time the page changes height: on a
+// reload the book list replaces its placeholders about a second later, and the browser's
+// scroll anchoring would otherwise carry the page along with it. Anchoring is paused
+// meanwhile. Any scroll, tap or key press by the visitor ends the hold at once.
 const HOLD_MS = 400;
-const GIVE_UP_MS = 2000;
+const GIVE_UP_MS = 5000;
+const loading = () => document.querySelector('.skeleton') !== null;
 
 function restore(y) {
   let stopped = false;
@@ -59,6 +62,7 @@ function restore(y) {
   let reached = null;
   const started = performance.now();
   const root = document.documentElement;
+  let height = root.scrollHeight;
   const anchoring = root.style.overflowAnchor;
   root.style.overflowAnchor = 'none';
   const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'];
@@ -76,6 +80,10 @@ function restore(y) {
     const target = Math.min(y, max);
     if (Math.abs(window.scrollY - target) >= 1) scrollToY(target);
     const now = performance.now();
+    if (root.scrollHeight !== height || loading()) {
+      height = root.scrollHeight;
+      reached = null;
+    }
     if (reached === null && max >= y) reached = now;
     if ((reached !== null && now - reached > HOLD_MS) || now - started > GIVE_UP_MS) stop();
     else frame = requestAnimationFrame(attempt);
