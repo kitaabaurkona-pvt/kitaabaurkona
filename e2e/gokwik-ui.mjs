@@ -224,6 +224,7 @@ try {
     check('after payment the order page opens', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}$/.test(location.pathname)));
     check('order page: says the payment was received', await waitFor(page, () => /Order placed\. Payment received\./.test(document.body.innerText) && /Paid online/.test(document.body.innerText)));
     check('order page: shown as Paid', (await page.$eval('.page-head .status', (e) => e.textContent.trim()).catch(() => null)) === 'Paid');
+    check('order page: a prepaid order can be cancelled before pickup', /Cancel order/i.test(await page.$eval('main', (m) => m.innerText)));
     check('the ordered book left the cart', await waitFor(page, () => !localStorage.getItem('kitaab_cart_v2') || !/"[0-9a-f-]{36}"/.test(localStorage.getItem('kitaab_cart_v2')), 3000), await page.evaluate(() => localStorage.getItem('kitaab_cart_v2')));
     await page.screenshot({ path: path.join(SHOTS, 'gokwik-order-paid-1280.png'), fullPage: true });
     check('no script errors or blocked resources on the way', errors.length === 0, errors.join(' | '));

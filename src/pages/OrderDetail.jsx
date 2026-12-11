@@ -117,8 +117,9 @@ function OrderDetail() {
   };
   const pending = order.status === 'pending_payment';
   const cod = order.payment_method === 'cod';
-  // The database refuses once the parcel has left with the courier.
-  const cancellable = pending || order.status === 'confirmed';
+  // The database refuses once the parcel has left with the courier. A prepaid order
+  // cancelled here is refunded through GoKwik automatically.
+  const cancellable = pending || order.status === 'confirmed' || order.status === 'paid';
   const showParcel = ['confirmed', 'paid', 'shipped', 'delivered'].includes(order.status);
 
   return (

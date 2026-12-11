@@ -406,6 +406,18 @@ try {
   check('an order GoKwik refunded by itself is cancelled and its book returns to stock', o5After.status === 'cancelled' && (await one(`select stock_quantity from public.books where id = $1`, [books[4].id])).stock_quantity === stockAuto + 1);
   check('...and no second refund is asked for', (await one(`select count(*)::int as n from public.gokwik_order_updates where order_id = $1 and refund_amount is not null`, [o5.id])).n === 0);
 
+  // The customer cancels a prepaid order from their order page: refunded through GoKwik.
+  const cartPre = await newCart([{ book_id: books[4].id, quantity: 1 }]);
+  const pre = await call('/place-order', placeBody(cartPre, 'prepaid', priceD, { paymentId: 'KWIKPRE0001' }));
+  const o6 = await orderByNumber(pre.json.order_id);
+  const stockPre = (await one(`select stock_quantity from public.books where id = $1`, [books[4].id])).stock_quantity;
+  check('a prepaid order is placed as paid', (await one(`select status from public.orders where id = $1`, [o6.id])).status === 'paid');
+  await asRole(db, READER, (tx) => tx.query(`select public.cancel_order($1)`, [o6.id]));
+  const o6After = await one(`select status from public.orders where id = $1`, [o6.id]);
+  const o6Refund = await one(`select refund_amount from public.gokwik_order_updates where order_id = $1 and order_status = 'Cancelled'`, [o6.id]);
+  check('the customer can cancel a prepaid order; its book returns to stock', o6After.status === 'cancelled' && (await one(`select stock_quantity from public.books where id = $1`, [books[4].id])).stock_quantity === stockPre + 1);
+  check('...and GoKwik is asked to refund what was paid, once', Number(o6Refund?.refund_amount) === priceD && (await one(`select refund_status from public.order_payments where order_id = $1`, [o6.id])).refund_status === 'requested', JSON.stringify(o6Refund));
+
   // ---------- Health and logs ----------
   const health = await job('/jobs/health');
   check('health shows what is set up and no secret', health.json.production.merchant_api_token === true && health.json.production.update_order_api === true && health.json.sandbox.update_order_api === false && !JSON.stringify(health.json).includes(PROD_TOKEN) && !JSON.stringify(health.json).includes(APP_SECRET));

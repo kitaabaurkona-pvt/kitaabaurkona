@@ -958,7 +958,8 @@ $$;
 revoke execute on function public.order_has_left(uuid) from public, anon, authenticated;
 
 -- Lets a customer cancel their own order while it is awaiting payment, or a cash on
--- delivery order until the parcel has been picked up. Books taken from stock go back.
+-- delivery or prepaid order until the parcel has been picked up. Books taken from stock
+-- go back; money paid online is refunded through GoKwik (orders_gokwik_sync).
 -- A shipment already booked with the courier is cancelled with them by the shipping
 -- worker (see the orders trigger in section 10).
 create or replace function public.cancel_order(p_order uuid)
@@ -976,12 +977,14 @@ begin
   where id = p_order and user_id = auth.uid()
   for update;
 
-  if v_status is null or v_status not in ('pending_payment', 'confirmed') or public.order_has_left(p_order) then
+  -- A prepaid order (paid) can be cancelled too, until the parcel leaves: the
+  -- orders_gokwik_sync trigger then asks GoKwik to refund the money paid online.
+  if v_status is null or v_status not in ('pending_payment', 'confirmed', 'paid') or public.order_has_left(p_order) then
     raise exception 'This order can no longer be cancelled' using errcode = 'P0001';
   end if;
 
   -- A GoKwik sandbox test order never took books from stock, so none go back.
-  if v_status = 'confirmed' and not v_test then
+  if v_status in ('confirmed', 'paid') and not v_test then
     update public.books b
     set stock_quantity = b.stock_quantity + i.quantity
     from public.order_items i
