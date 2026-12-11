@@ -71,7 +71,11 @@ export async function returnPhotoUrls(paths) {
 export async function listMyReturnRequests(orderId) {
   if (!isUuid(orderId)) return [];
   const supabase = await loadSupabase();
-  const { data } = unwrap(await supabase.from('return_requests').select('*').eq('order_id', orderId).order('created_at', { ascending: false }));
+  // Only the signed-in customer's own requests (admins can read every one in the database).
+  const { data: session } = await supabase.auth.getSession();
+  const userId = session.session?.user?.id;
+  if (!userId) return [];
+  const { data } = unwrap(await supabase.from('return_requests').select('*').eq('order_id', orderId).eq('user_id', userId).order('created_at', { ascending: false }));
   return data ?? [];
 }
 

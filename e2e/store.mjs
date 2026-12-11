@@ -957,6 +957,28 @@ check('checkout: one Place order button', (await page.$$eval('main .btn-primary'
       await sleep(400);
       await page.screenshot({ path: path.join(SHOTS, `${route.slice(1)}-light-1280.png`), fullPage: true });
     }
+
+    // An admin account signed in on the store is a customer there: only its own orders,
+    // never other people's (the database lets admins read them for the admin panel).
+    {
+      const admin = await newPage();
+      await goto(admin.page, '/sign-in');
+      await waitSel(admin.page, '#email');
+      await admin.page.type('#email', 'admin@example.com');
+      await admin.page.type('#password', 'admin-pass-1');
+      await admin.page.click('button[type=submit]');
+      await admin.page.waitForFunction(() => location.pathname !== '/sign-in', { timeout: 8000 }).catch(() => {});
+      const othersOrder = await one(`select id from public.orders where user_id <> $1 order by created_at desc limit 1`, [USERS['admin@example.com'].id]);
+      const adminOwn = (await one(`select count(*)::int as n from public.orders where user_id = $1`, [USERS['admin@example.com'].id])).n;
+      await goto(admin.page, '/orders');
+      await sleep(2500);
+      const cards = await admin.page.$$eval('.order-card', (c) => c.length);
+      check("store: an admin's My orders lists only the admin's own orders", Boolean(othersOrder) && cards === adminOwn, `cards ${cards}, own ${adminOwn}`);
+      await goto(admin.page, `/orders/${othersOrder.id}`);
+      await sleep(2500);
+      check("store: an admin cannot open another customer's order on the store", (await admin.page.$('.order-steps')) === null && !/Cancel order/i.test(await admin.page.$eval('main', (m) => m.innerText)));
+      await admin.ctx.close();
+    }
     await goto(page, '/settings');
     await waitSel(page, '#appearance');
     check('settings: sidebar removed', (await page.$('.settings-nav')) === null);
