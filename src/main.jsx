@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import './styles/fonts.css';
 import './index.css';
+import { captureAttribution } from './utils/attribution';
 import { captureAuthRedirectError } from './utils/authRedirect';
 import { homeOrigin } from './utils/release';
 import { reloadOnce } from './utils/lazyPage';
@@ -28,6 +29,8 @@ function startKwikpassWhenIdle() {
 
 function start() {
   captureAuthRedirectError();
+  // The campaign (utm_ parameters) and landing page this visit came with, for GoKwik.
+  captureAttribution();
 
   // A page's files could not be fetched, usually because a new version of the site was
   // released while this tab was open: reload once to get the current version.

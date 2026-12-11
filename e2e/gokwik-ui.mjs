@@ -305,6 +305,43 @@ try {
     siteBase = BASE;
   }
 
+  // ---------- Campaign (utm_ parameters) handed to GoKwik ----------
+  {
+    const { page, ctx } = await newPage();
+    await page.goto(`${BASE}/?utm_source=instagram&utm_medium=bio&utm_campaign=diwali%20sale&utm_content=reel%201&utm_term=books&other=1`, { waitUntil: 'domcontentloaded', referer: 'http://l.instagram.example/' }); // http: a browser drops an https referrer on an http page
+    await waitSel(page, '.book-card');
+    await signIn(page);
+    await goto(page, '/books');
+    await toCheckout(page);
+    await waitSel(page, '.line-list .line');
+    await clickPay(page);
+    await waitFor(page, () => window.__gk?.inits.length === 1);
+    const init = await page.evaluate(() => window.__gk.inits[0]);
+    check('campaign: GoKwik gets every utm_ parameter as ad_source', init.ad_source === '?utm_source=instagram&utm_medium=bio&utm_campaign=diwali%20sale&utm_content=reel%201&utm_term=books', init.ad_source);
+    check('campaign: GoKwik gets the page the visit landed on and the site it came from', init.landing_page?.startsWith(`${BASE}/?utm_source=instagram`) && init.origin_referrer === 'http://l.instagram.example/', JSON.stringify({ landing: init.landing_page, ref: init.origin_referrer }));
+    // A later visit through another campaign replaces it; one without utm_ keeps it.
+    await page.goto(`${BASE}/?utm_source=google&utm_medium=cpc`, { waitUntil: 'domcontentloaded' });
+    await goto(page, '/');
+    const later = await page.evaluate(() => JSON.parse(localStorage.getItem('kak-attribution')));
+    check('campaign: the latest campaign wins, a plain visit keeps it', later.utm.utm_source === 'google' && later.utm.utm_medium === 'cpc' && !later.utm.utm_campaign, JSON.stringify(later));
+    await page.evaluate(() => localStorage.setItem('kak-attribution', JSON.stringify({ ...JSON.parse(localStorage.getItem('kak-attribution')), at: Date.now() - 31 * 24 * 3600 * 1000 })));
+    await goto(page, '/');
+    const expired = await page.evaluate(() => JSON.parse(localStorage.getItem('kak-attribution')));
+    check('campaign: details older than 30 days are dropped', Object.keys(expired.utm).length === 0 && Date.now() - expired.at < 60000, JSON.stringify(expired));
+    await ctx.close();
+  }
+  {
+    const { page, ctx } = await newPage();
+    await signIn(page);
+    await toCheckout(page);
+    await waitSel(page, '.line-list .line');
+    await clickPay(page);
+    await waitFor(page, () => window.__gk?.inits.length === 1);
+    const init = await page.evaluate(() => window.__gk.inits[0]);
+    check('campaign: a visit without utm_ sends no ad_source, only its landing page', init.ad_source === undefined && init.origin_referrer === undefined && init.landing_page === `${BASE}/sign-in`, JSON.stringify({ a: init.ad_source, l: init.landing_page, r: init.origin_referrer }));
+    await ctx.close();
+  }
+
   // ---------- The live store's launch switches ----------
   for (const [label, base, launched] of [['switches off', HELD_BASE, false], ['switches on', LAUNCHED_BASE, true]]) {
     siteBase = base;

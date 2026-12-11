@@ -1,5 +1,6 @@
 import { loadSupabase } from '../clients/supabase';
 import { previewMode } from '../preview/mode';
+import { checkoutAttribution } from '../utils/attribution';
 import { RELEASE } from '../utils/release';
 import { unwrap } from './request';
 
@@ -103,6 +104,8 @@ export async function openGokwikCheckout({ cartId, customerId, phone, nativeUrl,
     mid: MID,
     ...(/^[6-9][0-9]{9}$/.test(phone ?? '') ? { phoneNumber: phone } : {}),
     merchantParams: { merchantCheckoutId: cartId, ...(UUID.test(customerId ?? '') ? { customerToken: customerId } : {}) },
+    // Campaign (utm_ parameters), landing page and referring site (utils/attribution.js).
+    ...checkoutAttribution(),
     nativeCheckoutUrl: nativeUrl,
   });
 }
