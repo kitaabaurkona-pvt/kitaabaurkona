@@ -1,6 +1,7 @@
-// Browser checks for "Your details": a customer who has not saved their name, mobile and
-// delivery address is sent there once after logging in, the details are saved on their
-// own account, and from then on checkout and My Account start from them.
+// Browser checks for delivery details and "Order confirmed": logging in and browsing never
+// ask for anything; checkout asks for the name, mobile and address, the order opens the
+// "Order confirmed" page, and the details are saved on the customer's account so the
+// next checkout and My Account start from them. Also the refund of a cancelled order.
 // Builds the store into e2e/shots/details-build (gitignored), serves it with the real
 // security headers and clicks through in Chrome. Supabase is fake-supabase.mjs (the real
 // schema.sql in PGlite).
@@ -108,30 +109,55 @@ async function fillDetails(page) {
   await typeInto(page, '#ship-pincode', '313004');
 }
 
+const firstBook = async () => (await db.query('select id::text from public.books where is_visible and stock_quantity > 2 order by id limit 1')).rows[0].id;
+async function addToCart(page, book) {
+  await goto(page, `/books/${book}`);
+  await waitFor(page, (b) => location.pathname === `/books/${b}` && [...document.querySelectorAll('main button')].some((x) => /Add to cart/.test(x.textContent)), 10000, book);
+  await page.$$eval('main button', (bs) => bs.find((x) => /Add to cart/.test(x.textContent)).click());
+  await waitFor(page, () => /[1-9]/.test(document.querySelector('.cart-button')?.textContent ?? ''), 5000);
+}
+
 try {
-  section('A new customer logs in');
+  section('A new customer logs in and shops');
   {
     const { page, ctx, errors } = await newPage();
     const id = NEW['new1@example.com'];
     await logIn(page, 'new1@example.com', 'new-pass-1');
-    check('they are sent to "Your details"', (await at(page, '/details')) && (await waitSel(page, '#ship-name')));
+    check('logging in goes to the store, with no details form', await at(page, '/'));
+    await sleep(800);
+    check('...and stays there', await page.evaluate(() => location.pathname === '/'));
+    const book = await firstBook();
+    await addToCart(page, book);
+    check('other store pages open without asking for details', await page.evaluate((b) => location.pathname === `/books/${b}`, book));
+    check('...and nothing is saved yet', (await row(id)).city === null);
+    await goto(page, '/checkout');
+    check('checkout asks for the details on the checkout page itself', (await waitFor(page, () => location.pathname === '/checkout' && !!document.querySelector('#ship-name'), 10000)));
     check('...with the name from sign-up already filled in', (await value(page, '#ship-name')) === 'Meera Joshi');
     await page.screenshot({ path: path.join(SHOTS, 'details-new-1280.png'), fullPage: true });
-    await goto(page, '/books');
-    check('other store pages wait until the details are saved', await at(page, '/details'));
-    await goto(page, '/terms');
-    check('the policy pages stay open', (await waitFor(page, () => location.pathname === '/terms' && document.body.innerText.length > 300)));
-    await goto(page, '/books');
-    await at(page, '/details');
-    await waitSel(page, '#ship-name');
-    await page.click('.details-form button[type=submit]');
-    check('saving with the mobile missing is refused', (await waitFor(page, () => /valid 10-digit mobile/.test(document.body.innerText))) && (await page.evaluate(() => document.activeElement?.id)) === 'ship-phone');
+    const placeOrder = () => page.$$eval('button[type=submit]', (bs) => bs.find((b) => /Place order/.test(b.textContent)).click());
+    await placeOrder();
+    check('ordering with the mobile missing is refused', (await waitFor(page, () => /valid 10-digit mobile/.test(document.body.innerText))) && (await page.evaluate(() => document.activeElement?.id)) === 'ship-phone');
     check('...and nothing is saved', (await row(id)).city === null);
     await fillDetails(page);
-    await page.click('.details-form button[type=submit]');
-    check('saving goes on to the page they were opening', await at(page, '/books'));
+    await sleep(600);
+    await placeOrder();
+    check('placing the order opens "Order confirmed"', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}\/confirmed$/.test(location.pathname), 15000));
+    const shots = [[300, 'drop'], [1250, 'close'], [2400, 'travel'], [4200, 'done']];
+    let waited = 0;
+    for (const [at_, name] of shots) {
+      await sleep(at_ - waited);
+      waited = at_;
+      await page.screenshot({ path: path.join(SHOTS, `order-confirmed-${name}-1280.png`) });
+    }
+    check('...with the packing scene', await page.evaluate(() => !!document.querySelector('svg.oc-scene .oc-parcel') && !!document.querySelector('svg.oc-scene .oc-check')));
+    check('...the heading Order confirmed', await waitFor(page, () => document.querySelector('h1')?.textContent === 'Order confirmed' && getComputedStyle(document.querySelector('.oc-copy')).opacity === '1', 6000));
+    check('...and what to pay on delivery, the order number and where it goes', await waitFor(page, () => /Your book is being packed\. Pay ₹[\d,]+ in cash when it arrives\./.test(document.body.innerText) && /KB-\d+/.test(document.querySelector('.oc-facts')?.innerText ?? '') && /Meera Joshi, Udaipur 313004/.test(document.querySelector('.oc-facts')?.innerText ?? '')));
+    check('the order is saved as confirmed', (await db.query(`select status from public.orders where user_id = $1 order by created_at desc limit 1`, [id])).rows[0]?.status === 'confirmed');
+    await sleep(500);
     const saved = await row(id);
-    check('the details are saved on their own account', JSON.stringify(saved) === JSON.stringify({ full_name: 'Meera Joshi', phone: '9812300001', address: '22 Fateh Sagar Road, Near Moti Magri', city: 'Udaipur', state: 'Rajasthan', pincode: '313004' }), JSON.stringify(saved));
+    check('the details given at checkout are saved on their own account', JSON.stringify(saved) === JSON.stringify({ full_name: 'Meera Joshi', phone: '9812300001', address: '22 Fateh Sagar Road, Near Moti Magri', city: 'Udaipur', state: 'Rajasthan', pincode: '313004' }), JSON.stringify(saved));
+    await page.$$eval('a', (as) => as.find((a) => a.textContent === 'View order').click());
+    check('View order opens the order, shown as Order confirmed', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}$/.test(location.pathname) && document.querySelector('.page-head .status')?.textContent.trim() === 'Order confirmed', 10000));
     await goto(page, '/account');
     check('My Account shows them, without asking again', (await at(page, '/account')) && (await waitFor(page, () => /22 Fateh Sagar Road, Near Moti Magri, Udaipur, Rajasthan 313004/.test(document.body.innerText))));
     check('no script errors', errors.length === 0, errors.join(' | '));
@@ -142,11 +168,10 @@ try {
   {
     const { page, ctx, errors } = await newPage();
     await logIn(page, 'new1@example.com', 'new-pass-1');
-    check('logging in again goes straight to the store', (await at(page, '/')) && !(await page.evaluate(() => location.pathname === '/details')));
-    await sleep(800);
-    check('...and stays there', await page.evaluate(() => location.pathname === '/'));
+    check('logging in again goes straight to the store', await at(page, '/'));
+    await addToCart(page, await firstBook());
     await goto(page, '/checkout');
-    await waitSel(page, 'main');
+    check('next time checkout starts from the saved details', await waitFor(page, () => location.pathname === '/checkout' && document.querySelector('#ship-city')?.value === 'Udaipur' && document.querySelector('#ship-phone')?.value === '9812300001' && /22 Fateh Sagar Road/.test(document.querySelector('#ship-address')?.value ?? ''), 10000));
     await goto(page, '/account');
     await waitFor(page, () => [...document.querySelectorAll('button')].some((b) => b.textContent === 'Edit'));
     await page.$$eval('button', (bs) => bs.find((b) => b.textContent === 'Edit').click());
@@ -167,58 +192,87 @@ try {
   {
     const { page, ctx, errors } = await newPage();
     await logIn(page, 'reader@example.com', 'reader-pass-1');
-    check('is never sent to "Your details"', await at(page, '/'));
-    await sleep(800);
-    check('...even a moment later', await page.evaluate(() => location.pathname === '/'));
+    check('logs in to the store', await at(page, '/'));
+    await goto(page, '/details');
+    check('the old "Your details" address opens My Account', await at(page, '/account'));
     check('no script errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 
-  section('Skipping, then checkout');
+  section('An address changed at checkout is kept for next time');
   {
     const { page, ctx, errors } = await newPage();
     const id = NEW['new3@example.com'];
+    await db.query(`update public.users set phone = '9812300003', address = '5 Old Address Lane', city = 'Jaipur', state = 'Rajasthan', pincode = '302001' where id = $1`, [id]);
     await logIn(page, 'new3@example.com', 'new-pass-1');
-    await at(page, '/details');
-    await waitSel(page, '#ship-name');
-    const skip = () => page.$$eval('.details-form button', (bs) => bs.some((b) => b.textContent === 'Skip for now'));
-    check('"Your details" offers Skip for now', await skip());
-    await page.$$eval('.details-form button', (bs) => bs.find((b) => b.textContent === 'Skip for now').click());
-    check('skipping goes on to the store', await at(page, '/'));
-    check('...and saves nothing', (await row(id)).city === null);
-    const book = (await db.query('select id::text from public.books where is_visible and stock_quantity > 2 order by id limit 1')).rows[0].id;
-    await goto(page, `/books/${book}`);
-    check('after skipping, other pages open without asking', (await waitFor(page, (b) => location.pathname === `/books/${b}` && [...document.querySelectorAll('main button')].some((x) => /Add to cart/.test(x.textContent)), 10000, book)));
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await sleep(1500);
-    check('...even after a reload (the choice is remembered)', await page.evaluate((b) => location.pathname === `/books/${b}`, book));
-    await page.$$eval('main button', (bs) => bs.find((x) => /Add to cart/.test(x.textContent)).click());
-    await waitFor(page, () => /[1-9]/.test(document.querySelector('.cart-button')?.textContent ?? ''), 5000);
+    await at(page, '/');
+    await addToCart(page, await firstBook());
     await goto(page, '/checkout');
-    check('checkout still asks for the details first', (await at(page, '/details')) && (await waitSel(page, '#ship-name')));
-    check('...with no Skip there', !(await skip()));
-    await fillDetails(page);
-    await page.click('.details-form button[type=submit]');
-    check('saving goes straight back to checkout', await at(page, '/checkout'));
-    check('...with the delivery details filled in', (await waitFor(page, () => document.querySelector('#ship-city')?.value === 'Udaipur' && document.querySelector('#ship-pincode')?.value === '313004' && document.querySelector('#ship-phone')?.value === '9812300001', 10000)));
-    check('...and saved on the account', (await row(id)).pincode === '313004');
-    await page.screenshot({ path: path.join(SHOTS, 'details-checkout-1280.png'), fullPage: true });
+    check('checkout starts from the saved address', await waitFor(page, () => location.pathname === '/checkout' && document.querySelector('#ship-city')?.value === 'Jaipur', 10000));
+    await typeInto(page, '#ship-address', '9 New Road, Shastri Circle');
+    await typeInto(page, '#ship-city', 'Udaipur');
+    await typeInto(page, '#ship-pincode', '313001');
+    await sleep(600);
+    await page.$$eval('button[type=submit]', (bs) => bs.find((b) => /Place order/.test(b.textContent)).click());
+    check('the order is placed', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}\/confirmed$/.test(location.pathname), 15000));
+    await sleep(800);
+    const saved = await row(id);
+    check('...and the new address is saved on the account', saved.address === '9 New Road, Shastri Circle' && saved.city === 'Udaipur' && saved.pincode === '313001', JSON.stringify(saved));
+
+    section('Cancelling a prepaid order: the refund');
+    const orderId = await page.evaluate(() => location.pathname.split('/')[2]);
+    await goto(page, `/orders/${orderId}`);
+    // Made into an order paid online through GoKwik, as the GoKwik checkout saves one.
+    await db.query(`update public.orders set status = 'paid', payment_method = 'online', amount_paid = total where id = $1`, [orderId]);
+    await db.query(`insert into public.order_payments (order_id, environment, method, payment_id) values ($1, 'production', 'prepaid', 'KWIKTEST01')`, [orderId]);
+    const paid = Number((await db.query('select amount_paid from public.orders where id = $1', [orderId])).rows[0].amount_paid);
+    const rupees = `₹${paid.toLocaleString('en-IN')}`;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    check('a paid order shows as Paid', await waitFor(page, () => document.querySelector('.page-head .status')?.textContent.trim() === 'Paid', 10000));
+    await page.$$eval('button', (bs) => bs.find((b) => b.textContent === 'Cancel order').click());
+    check('the cancel question says the money paid online will be refunded', await waitFor(page, (r) => document.body.innerText.includes(`Cancel this order? ${r} paid online will be refunded`), 5000, rupees));
+    await page.$$eval('button', (bs) => bs.find((b) => b.textContent === 'Yes, cancel order').click());
+    check('cancelling confirms the refund has been initiated', await waitFor(page, (r) => document.body.innerText.includes(`Order cancelled. Your refund of ${r} has been initiated`), 10000, rupees));
+    check('...and the order page shows Refund initiated with the amount', await waitFor(page, (r) => /Refund initiated/.test(document.querySelector('.refund-status')?.innerText ?? '') && document.querySelector('.refund-status').innerText.includes(r) && /Initiated/.test(document.querySelector('.refund-facts')?.innerText ?? ''), 10000, rupees));
+    check('GoKwik is asked for the refund', (await db.query(`select refund_status from public.order_payments where order_id = $1`, [orderId])).rows[0].refund_status === 'requested');
+    await page.screenshot({ path: path.join(SHOTS, 'refund-initiated-1280.png'), fullPage: true });
+
+    await db.query(`update public.order_payments set refund_status = 'pending' where order_id = $1`, [orderId]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    check('while the bank processes it: Refund in progress', await waitFor(page, () => /Refund in progress/.test(document.querySelector('.refund-status')?.innerText ?? '') && /With your bank/.test(document.querySelector('.refund-facts')?.innerText ?? ''), 10000));
+
+    await db.query(`update public.order_payments set refund_status = 'failed' where order_id = $1`, [orderId]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    check('a failed refund says it is delayed and how to reach the shop', await waitFor(page, () => /Refund delayed/.test(document.querySelector('.refund-status')?.innerText ?? '') && !!document.querySelector('.refund-status a[href^="tel:"]') && !!document.querySelector('.refund-status a[href^="mailto:"]'), 10000));
+
+    await db.query(`update public.order_payments set refund_status = 'successful', refunded_amount = $2 where order_id = $1`, [orderId, paid]);
+    await db.query(`insert into public.payment_events (event, payment_id, order_id, amount) values ('refund.successful', 'KWIKTEST01', $1, $2)`, [orderId, paid]);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    check('once GoKwik reports it: Refunded, with the amount and the date', await waitFor(page, (r) => /Refunded/.test(document.querySelector('.refund-status .payment-option-title')?.textContent ?? '') && document.querySelector('.refund-status').innerText.includes(`${r} was refunded to the account you paid from on `), 10000, rupees));
+    await page.screenshot({ path: path.join(SHOTS, 'refund-done-1280.png'), fullPage: true });
     check('no script errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 
-  section('Signing out from "Your details"');
+  section('"Order confirmed" on a phone, with reduced motion');
   {
-    const { page, ctx } = await newPage({ width: 375, height: 760 });
+    const { page, ctx, errors } = await newPage({ width: 375, height: 760 });
+    await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
     await logIn(page, 'new2@example.com', 'new-pass-1');
-    await at(page, '/details');
+    await at(page, '/');
+    await addToCart(page, await firstBook());
+    await goto(page, '/checkout');
     await waitSel(page, '#ship-name');
-    check('"Your details" at 375px: no sideways scrolling', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-    await page.screenshot({ path: path.join(SHOTS, 'details-new-375.png'), fullPage: true });
-    await page.$$eval('button', (bs) => bs.find((b) => b.textContent === 'Sign out').click());
-    check('Sign out works there', await at(page, '/sign-in'));
-    await goto(page, '/');
-    check('signed out, the store opens normally', (await at(page, '/')) && (await waitSel(page, 'h1')));
+    await fillDetails(page);
+    await sleep(600);
+    await page.$$eval('button[type=submit]', (bs) => bs.find((b) => /Place order/.test(b.textContent)).click());
+    check('the order opens "Order confirmed"', await waitFor(page, () => /\/confirmed$/.test(location.pathname) && !!document.querySelector('.oc-summary'), 15000));
+    check('with reduced motion the finished picture shows at once', await page.evaluate(() => getComputedStyle(document.querySelector('.oc-copy')).opacity === '1' && getComputedStyle(document.querySelector('.oc-parcel')).animationName === 'none' && getComputedStyle(document.querySelector('.oc-check')).animationName === 'none'));
+    check('at 375px: no sideways scrolling', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await page.screenshot({ path: path.join(SHOTS, 'order-confirmed-375.png'), fullPage: true });
+    await goto(page, `/orders/${await page.evaluate(() => location.pathname.split('/')[2])}/confirmed`);
+    check('the page can be opened again from its address', await waitFor(page, () => document.querySelector('h1')?.textContent === 'Order confirmed', 10000));
+    check('no script errors', errors.length === 0, errors.join(' | '));
     await ctx.close();
   }
 } finally {

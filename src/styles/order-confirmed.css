@@ -1,0 +1,427 @@
+/* "Order confirmed" (pages/OrderConfirmed.jsx): the packing scene, then the summary.
+   Every part's resting style is the finished picture (parcel packed, at the pin, check
+   shown). The animations play from the start of the story to that picture, once; with
+   reduced motion they are switched off and the finished picture is all that shows. */
+
+.oc-page {
+  --oc-kraft: #c8955a;
+  --oc-kraft-deep: #a8773f;
+  --oc-tape: #ecd9ae;
+  --oc-book: #ffcf24;
+  --oc-book-ink: #1f1a10;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding-top: 24px;
+  text-align: center;
+}
+
+.oc-scene {
+  width: min(100%, 560px);
+  height: auto;
+  overflow: visible;
+}
+
+.oc-scene * {
+  transform-box: fill-box;
+}
+
+.oc-road {
+  stroke: var(--c-line-strong);
+  stroke-width: 2;
+  stroke-dasharray: 10 10;
+  stroke-linecap: round;
+}
+
+.oc-pin-body {
+  fill: var(--c-ink);
+}
+
+.oc-pin-dot {
+  fill: var(--oc-book);
+}
+
+.oc-pin {
+  transform-origin: center bottom;
+}
+
+/* The parcel, resting at the pin. */
+.oc-parcel {
+  transform: translateX(178px);
+}
+
+.oc-box-front {
+  fill: var(--oc-kraft);
+}
+
+.oc-box-shade {
+  fill: var(--oc-kraft-deep);
+  opacity: 0.45;
+}
+
+.oc-flap {
+  fill: var(--oc-kraft-deep);
+}
+
+.oc-flap-left {
+  transform-origin: left bottom;
+}
+
+.oc-flap-right {
+  transform-origin: right bottom;
+}
+
+.oc-tape {
+  fill: var(--oc-tape);
+  transform-origin: center top;
+}
+
+.oc-label {
+  transform-origin: center;
+}
+
+.oc-label-card {
+  fill: #fffdf6;
+}
+
+.oc-label-line {
+  fill: #2b2b2b;
+  opacity: 0.55;
+}
+
+.oc-book-cover {
+  fill: var(--oc-book);
+}
+
+.oc-book-spine,
+.oc-book-line {
+  fill: var(--oc-book-ink);
+}
+
+.oc-book-line {
+  opacity: 0.7;
+}
+
+.oc-speed {
+  stroke: var(--c-muted);
+  stroke-width: 3;
+  stroke-linecap: round;
+  opacity: 0;
+}
+
+.oc-check {
+  transform-origin: center;
+}
+
+.oc-check-badge {
+  fill: var(--oc-book);
+}
+
+.oc-check-mark {
+  fill: none;
+  stroke: #101010;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 34;
+  stroke-dashoffset: 0;
+}
+
+.oc-copy {
+  display: grid;
+  gap: 10px;
+  max-width: 34rem;
+}
+
+.oc-title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: clamp(2.5rem, 7vw, 4rem);
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.oc-lead {
+  margin: 0;
+  color: var(--c-body);
+  font-size: var(--fs-lg);
+  line-height: 1.45;
+  text-wrap: balance;
+}
+
+.oc-summary {
+  width: min(100%, 560px);
+  margin-top: 20px;
+  padding: 20px;
+  border: 1px solid var(--c-line);
+  border-radius: 22px;
+  background: var(--c-surface);
+  text-align: left;
+}
+
+.oc-facts {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.oc-facts div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.oc-facts dt {
+  flex: none;
+  color: var(--c-muted);
+}
+
+.oc-facts dd {
+  margin: 0;
+  color: var(--c-ink);
+  font-weight: 600;
+  text-align: right;
+}
+
+.oc-books {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 16px 0 0;
+  border-top: 1px solid var(--c-line);
+  list-style: none;
+}
+
+.oc-books li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.oc-book-thumb {
+  flex: none;
+  width: 40px;
+  overflow: hidden;
+  border-radius: 4px;
+}
+
+.oc-book-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--c-ink);
+  font-weight: 500;
+}
+
+.oc-book-qty {
+  color: var(--c-muted);
+}
+
+.oc-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+@media (max-width: 479px) {
+  .oc-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .oc-summary {
+    padding: 16px;
+  }
+}
+
+/* ---------- The story, about three seconds ---------- */
+@media (prefers-reduced-motion: no-preference) {
+  .oc-book {
+    animation: oc-drop 0.55s cubic-bezier(0.55, 0, 0.8, 0.4) 0.2s both;
+  }
+
+  .oc-box {
+    transform-origin: center bottom;
+    animation: oc-thud 0.3s ease-out 0.72s both;
+  }
+
+  .oc-flap-left {
+    animation: oc-close-left 0.36s cubic-bezier(0.3, 0.7, 0.4, 1) 0.9s both;
+  }
+
+  .oc-flap-right {
+    animation: oc-close-right 0.36s cubic-bezier(0.3, 0.7, 0.4, 1) 1.04s both;
+  }
+
+  .oc-tape {
+    animation: oc-tape 0.28s ease-out 1.38s both;
+  }
+
+  .oc-label {
+    animation: oc-stamp 0.32s cubic-bezier(0.3, 1.6, 0.5, 1) 1.62s both;
+  }
+
+  .oc-parcel {
+    animation: oc-travel 0.95s cubic-bezier(0.55, 0, 0.3, 1) 2s both;
+  }
+
+  .oc-hop {
+    animation: oc-hop 0.95s ease-in-out 2s both;
+  }
+
+  .oc-speed {
+    animation: oc-speed 0.95s linear 2s both;
+  }
+
+  .oc-pin {
+    animation: oc-pin 0.4s ease-out 2.85s both;
+  }
+
+  .oc-check {
+    animation: oc-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1) 3s both;
+  }
+
+  .oc-check-mark {
+    animation: oc-draw 0.3s ease-out 3.2s both;
+  }
+
+  .oc-copy {
+    animation: oc-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 3.05s both;
+  }
+
+  .oc-summary {
+    animation: oc-rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) 3.2s both;
+  }
+}
+
+@keyframes oc-drop {
+  from {
+    transform: translateY(-112px) rotate(-10deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes oc-thud {
+  0%,
+  100% {
+    transform: none;
+  }
+  40% {
+    transform: scale(1.04, 0.93);
+  }
+}
+
+@keyframes oc-close-left {
+  from {
+    transform: rotate(-118deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes oc-close-right {
+  from {
+    transform: rotate(118deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes oc-tape {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes oc-stamp {
+  from {
+    transform: scale(0) rotate(-12deg);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes oc-travel {
+  from {
+    transform: none;
+  }
+  to {
+    transform: translateX(178px);
+  }
+}
+
+@keyframes oc-hop {
+  0%,
+  50%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translateY(-9px);
+  }
+  75% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes oc-speed {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  15%,
+  80% {
+    opacity: 0.7;
+  }
+}
+
+@keyframes oc-pin {
+  0% {
+    transform: none;
+  }
+  45% {
+    transform: translateY(-8px) scale(1.06);
+  }
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes oc-pop {
+  from {
+    transform: scale(0);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes oc-draw {
+  from {
+    stroke-dashoffset: 34;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes oc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

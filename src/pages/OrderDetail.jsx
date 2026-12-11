@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
-import { cancelOrder, getOrder } from '../services/orderService';
+import { Link, useParams } from 'react-router-dom';
+import { cancelOrder, getMyRefund, getOrder } from '../services/orderService';
 import { useAsync } from '../hooks/useAsync';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { formatDate, formatOrderNumber, formatPrice } from '../utils/format';
+import { CONTACT } from '../utils/storeInfo';
 import { useToast } from '../hooks/useToast';
 import BookCover from '../components/store/BookCover';
 import CartSummary from '../components/store/CartSummary';
@@ -13,7 +14,7 @@ import { LinesSkeleton } from '../components/store/Skeletons';
 import ShipmentCard from '../components/store/ShipmentCard';
 import ReturnPanel from '../components/store/ReturnPanel';
 
-function CancelOrder({ orderId, onCancelled }) {
+function CancelOrder({ orderId, refundAmount, onCancelled }) {
   const [confirming, setConfirming] = useState(false);
   const [working, setWorking] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -44,7 +45,11 @@ function CancelOrder({ orderId, onCancelled }) {
         </button>
       ) : (
         <div className="stack-sm" role="group" aria-label="Confirm cancellation">
-          <p className="notice">Cancel this order? This can't be undone.</p>
+          <p className="notice">
+            {refundAmount > 0
+              ? `Cancel this order? ${formatPrice(refundAmount)} paid online will be refunded to the account you paid from. This can't be undone.`
+              : "Cancel this order? This can't be undone."}
+          </p>
           <div className="inline-actions">
             <button
               type="button"
@@ -71,11 +76,62 @@ function CancelOrder({ orderId, onCancelled }) {
   );
 }
 
+// Where the refund of a cancelled, prepaid order is. GoKwik reports each step; until it
+// does (or if the status cannot be read) the refund shows as initiated.
+const REFUND_TITLES = {
+  pending: 'Refund in progress',
+  successful: 'Refunded',
+  failed: 'Refund delayed',
+};
+const REFUND_STEPS = { pending: 'With your bank', successful: 'Refunded', failed: 'Delayed' };
+
+function RefundStatus({ orderId, paid }) {
+  const { data, loading } = useAsync(() => getMyRefund(orderId).catch(() => null), [orderId]);
+  if (loading && data === undefined) return null;
+  const amount = Number(data?.amount ?? paid);
+  const status = data?.status ?? null;
+  const done = status === 'successful';
+  const shown = done && Number(data?.refunded_amount) > 0 ? Number(data.refunded_amount) : amount;
+  return (
+    <div className="payment-option refund-status" data-state={status ?? 'requested'}>
+      <p className="payment-option-title">{REFUND_TITLES[status] ?? 'Refund initiated'}</p>
+      {done ? (
+        <p>
+          {formatPrice(shown)} was refunded to the account you paid from{data?.refunded_at ? ` on ${formatDate(data.refunded_at)}` : ''}.
+        </p>
+      ) : status === 'failed' ? (
+        <p>
+          Your refund of {formatPrice(amount)} could not be completed yet. We are looking into it. For help, call{' '}
+          <a href={CONTACT.phoneHref}>{CONTACT.phone}</a> or write to <a href={`mailto:${CONTACT.email}`}>{CONTACT.email}</a>.
+        </p>
+      ) : (
+        <p>{formatPrice(amount)} will go back to the account you paid from, usually within 5 to 7 working days.</p>
+      )}
+      <dl className="refund-facts">
+        <div>
+          <dt>Amount</dt>
+          <dd>{formatPrice(shown)}</dd>
+        </div>
+        {data?.cancelled_at && (
+          <div>
+            <dt>Cancelled on</dt>
+            <dd>{formatDate(data.cancelled_at)}</dd>
+          </div>
+        )}
+        <div>
+          <dt>Refund status</dt>
+          <dd>{REFUND_STEPS[status] ?? 'Initiated'}</dd>
+        </div>
+      </dl>
+    </div>
+  );
+}
+
 function OrderDetail() {
   const { id } = useParams();
-  const location = useLocation();
   const { data: order, loading, error, retry } = useAsync(() => getOrder(id), [id]);
   const { show } = useToast();
+  const [cancelledNow, setCancelledNow] = useState(false);
   useDocumentTitle(order ? formatOrderNumber(order.order_number) : 'Order');
 
   if (loading && !order) {
@@ -140,19 +196,12 @@ function OrderDetail() {
         <OrderStatus status={order.status} />
       </div>
 
-      {location.state?.placed && pending && (
+
+      {cancelledNow && order.status === 'cancelled' && (
         <p className="notice notice-gap" data-tone="ok" role="status">
-          Order placed. It is saved and awaiting payment.
-        </p>
-      )}
-      {location.state?.placed && cod && order.status === 'confirmed' && (
-        <p className="notice notice-gap" data-tone="ok" role="status">
-          Order placed. Pay in cash when it arrives.
-        </p>
-      )}
-      {location.state?.placed && order.status === 'paid' && (
-        <p className="notice notice-gap" data-tone="ok" role="status">
-          Order placed. Payment received.
+          {paidOnline > 0
+            ? `Order cancelled. Your refund of ${formatPrice(paidOnline)} has been initiated and will reach the account you paid from, usually within 5 to 7 working days.`
+            : 'Order cancelled.'}
         </p>
       )}
 
@@ -224,11 +273,19 @@ function OrderDetail() {
                 <p>{formatPrice(paidOnline)} received.</p>
               </div>
             )}
+            {order.status === 'cancelled' && paidOnline > 0 && <RefundStatus orderId={order.id} paid={paidOnline} />}
             {cancellable && (
               <CancelOrder
                 orderId={order.id}
+                refundAmount={paidOnline}
                 onCancelled={() => {
-                  show({ message: `Order ${formatOrderNumber(order.order_number)} cancelled` });
+                  show({
+                    message:
+                      paidOnline > 0
+                        ? `Order ${formatOrderNumber(order.order_number)} cancelled. Refund of ${formatPrice(paidOnline)} initiated.`
+                        : `Order ${formatOrderNumber(order.order_number)} cancelled`,
+                  });
+                  setCancelledNow(true);
                   retry();
                 }}
               />

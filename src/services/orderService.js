@@ -51,3 +51,13 @@ export async function cancelOrder(id) {
   const supabase = await loadSupabase();
   unwrap(await supabase.rpc('cancel_order', { p_order: id }));
 }
+
+// The refund of the customer's own cancelled order: { amount, status, refunded_amount,
+// cancelled_at, refunded_at }, or null when nothing was paid online. status is GoKwik's
+// (requested, initiated, pending, successful, failed, auto_refund) or null.
+export async function getMyRefund(id) {
+  const supabase = await loadSupabase();
+  if (!isUuid(id)) return null;
+  const { data } = unwrap(await supabase.rpc('get_my_refund', { p_order: id }));
+  return data ?? null;
+}

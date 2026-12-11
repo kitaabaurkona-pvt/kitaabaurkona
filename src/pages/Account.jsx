@@ -145,7 +145,7 @@ function EditProfile({ userId, profile, onSaved, onCancel }) {
 function Account() {
   useDocumentTitle('Account');
   const navigate = useNavigate();
-  const { user, role, signOut, refreshDetails } = useAuth();
+  const { user, role, signOut } = useAuth();
   const { count: savedCount } = useWishlist();
   const profile = useAsync(() => getProfile(user.id), [user.id]);
   const orders = useAsync(() => listOrders(), []);
@@ -230,7 +230,6 @@ function Account() {
             onCancel={() => setEditing(false)}
             onSaved={(saved) => {
               profile.setData(saved);
-              refreshDetails();
               setEditing(false);
               show({ message: 'Your details were saved.' });
             }}

@@ -1,5 +1,6 @@
 import { loadSupabase } from '../clients/supabase';
 import { unwrap } from './request';
+import { INDIAN_STATES, normalizeShipping } from '../utils/storeForm';
 
 const COLUMNS = 'email, full_name, phone, gender, address, city, state, pincode';
 // The columns a customer may change on their own row (see supabase/schema.sql).
@@ -19,18 +20,26 @@ export async function updateProfile(userId, values) {
   return data;
 }
 
-// Everything checkout needs to deliver: once these are saved the customer is never asked
-// again ("Your details" page, pages/Details.jsx).
-export function hasDeliveryDetails(p) {
-  return Boolean(p && p.full_name && p.phone && p.address && p.city && p.state && p.pincode);
-}
 
-// Whether the signed-in customer still has to fill in their details. Anything that stops
-// the check (a slow network, a database without the new columns yet) never blocks them.
-export async function needsDetails(userId) {
+// The address an order went to becomes the customer's saved delivery details, so their
+// next checkout starts from it: the site's own checkout form, or GoKwik's form for a
+// GoKwik order. Only fields that pass the same checks as checkout are saved; the state
+// is kept only when it is one of the states checkout offers. Best effort: never throws.
+export async function saveDeliveryDetails(userId, shipping) {
   try {
-    return !hasDeliveryDetails(await getProfile(userId));
+    const s = normalizeShipping(shipping ?? {});
+    const state = INDIAN_STATES.find((name) => name.toLowerCase() === s.state.toLowerCase());
+    const values = {
+      full_name: s.name.length >= 2 && s.name.length <= 80 ? s.name : undefined,
+      phone: /^[6-9][0-9]{9}$/.test(s.phone) ? s.phone : undefined,
+      address: s.address.length >= 5 && s.address.length <= 300 ? s.address : undefined,
+      city: s.city.length >= 2 && s.city.length <= 60 ? s.city : undefined,
+      state,
+      pincode: /^[1-9][0-9]{5}$/.test(s.pincode) ? s.pincode : undefined,
+    };
+    if (!userId || Object.values(values).every((v) => v === undefined)) return null;
+    return await updateProfile(userId, values);
   } catch {
-    return false;
+    return null;
   }
 }

@@ -1,5 +1,5 @@
-// The number a customer just logged in with by OTP, kept for this tab only so "Your
-// details" can fill the mobile number in for them. Forgotten once the details are saved.
+// The number a customer just logged in with by OTP, kept for this tab only so checkout
+// can fill the mobile number in for them. Forgotten once an order is placed.
 const KEY = 'kak-login-phone';
 
 export function rememberLoginPhone(phone) {

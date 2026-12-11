@@ -7,8 +7,9 @@ import { useCart } from '../hooks/useCart';
 import { useCartLines } from '../hooks/useCartLines';
 import { useAsync } from '../hooks/useAsync';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { getProfile } from '../services/profileService';
-import { createOrder } from '../services/orderService';
+import { getProfile, saveDeliveryDetails } from '../services/profileService';
+import { createOrder, getOrder } from '../services/orderService';
+import { forgetLoginPhone, loginPhone } from '../utils/loginPhone';
 import { checkPincode } from '../services/shippingService';
 import { createCheckoutCart, getCheckoutCartOrder, GOKWIK_ENVIRONMENT, gokwikEnabled, openGokwikCheckout } from '../services/gokwikService';
 import { coverOf, formatPrice } from '../utils/format';
@@ -104,13 +105,20 @@ function GokwikCheckout({ phone, customerId, lines, totals, others = [], removab
   const busy = useRef(false);
   const done = useRef(false);
 
-  // The order exists: only what was ordered leaves the cart, then on to the order page.
+  // The order exists: the address given in GoKwik's form is saved on the account (best
+  // effort), only what was ordered leaves the cart, then on to "Order confirmed".
   function finish(orderId) {
     if (done.current) return;
     done.current = true;
+    if (orderId) {
+      getOrder(orderId)
+        .then((o) => o && saveDeliveryDetails(customerId, { name: o.shipping_name, phone: o.shipping_phone, address: o.shipping_address, city: o.shipping_city, state: o.shipping_state, pincode: o.shipping_pincode }))
+        .catch(() => {});
+    }
+    forgetLoginPhone();
     if (wholeCart) clear();
     else lines.forEach((line) => remove(line.id));
-    navigate(orderId ? `/orders/${orderId}` : '/orders', { replace: true, state: { placed: true } });
+    navigate(orderId ? `/orders/${orderId}/confirmed` : '/orders', { replace: true });
   }
 
   const orderOf = (cartId) => getCheckoutCartOrder(cartId).catch(() => null);
@@ -202,7 +210,7 @@ function GokwikCheckout({ phone, customerId, lines, totals, others = [], removab
 
 // `others` are books in the cart that are not part of this order (an "Order now"
 // checkout starts with one book); `onInclude` / `onExclude` move them in and out.
-function CheckoutForm({ initial, lines, totals, others = [], removable = [], onInclude, onExclude, wholeCart }) {
+function CheckoutForm({ userId, initial, lines, totals, others = [], removable = [], onInclude, onExclude, wholeCart }) {
   const navigate = useNavigate();
   const { clear, remove } = useCart();
   const [form, setForm] = useState(initial);
@@ -241,10 +249,15 @@ function CheckoutForm({ initial, lines, totals, others = [], removable = [], onI
         shipping,
         'cod',
       );
+      // The address this order went to is saved on the account, so the next checkout
+      // starts from it. Best effort: the order is placed either way.
+      const changed = ['name', 'phone', 'address', 'city', 'state', 'pincode'].some((key) => (shipping[key] ?? '') !== (initial[key] ?? ''));
+      if (changed) saveDeliveryDetails(userId, shipping);
+      forgetLoginPhone();
       // Only what was ordered leaves the cart.
       if (wholeCart) clear();
       else lines.forEach((line) => remove(line.id));
-      navigate(`/orders/${orderId}`, { replace: true, state: { placed: true } });
+      navigate(`/orders/${orderId}/confirmed`, { replace: true });
     } catch (err) {
       busy.current = false;
       setSubmitting(false);
@@ -428,7 +441,7 @@ function Checkout() {
     ) : useGokwik ? (
       <GokwikCheckout
         {...order}
-        phone={p.phone ?? ''}
+        phone={p.phone || loginPhone() || ''}
         customerId={user.id}
         nativeUrl={`${window.location.origin}/checkout?native=1${buyId ? `&buy=${encodeURIComponent(buyId)}` : ''}`}
         onUnavailable={() => setGokwikDown(true)}
@@ -440,7 +453,7 @@ function Checkout() {
             Online payment could not be opened. You can still order with cash on delivery.
           </p>
         )}
-        <CheckoutForm initial={{ name: p.full_name ?? '', phone: p.phone ?? '', address: p.address ?? '', city: p.city ?? '', state: p.state ?? '', pincode: p.pincode ?? '' }} {...order} />
+        <CheckoutForm userId={user.id} initial={{ name: p.full_name ?? '', phone: p.phone || loginPhone() || '', address: p.address ?? '', city: p.city ?? '', state: p.state ?? '', pincode: p.pincode ?? '' }} {...order} />
       </>
     );
   }

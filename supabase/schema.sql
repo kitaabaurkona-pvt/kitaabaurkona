@@ -2332,6 +2332,39 @@ grant execute on function public.gokwik_mark_abandoned(jsonb) to service_role;
 grant execute on function public.gokwik_claim_updates(jsonb, integer) to service_role;
 grant execute on function public.gokwik_update_done(bigint, boolean, text, boolean) to service_role;
 
+-- The refund of the customer's own cancelled order, for its order page: how much was
+-- paid online, where GoKwik's refund is (null: not reported yet) and when it arrived.
+-- Null when the order is not theirs, not cancelled, or nothing was paid online.
+create or replace function public.get_my_refund(p_order uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  v_order public.orders%rowtype;
+  v_pay public.order_payments%rowtype;
+begin
+  select * into v_order from public.orders where id = p_order and user_id = auth.uid();
+  if v_order.id is null or v_order.status <> 'cancelled' or coalesce(v_order.amount_paid, 0) <= 0 then
+    return null;
+  end if;
+  select * into v_pay from public.order_payments where order_id = p_order;
+  return jsonb_build_object(
+    'amount', v_order.amount_paid,
+    'status', v_pay.refund_status,
+    'refunded_amount', coalesce(v_pay.refunded_amount, 0),
+    'cancelled_at', coalesce(v_order.cancelled_at, v_order.updated_at),
+    'refunded_at', (select max(received_at) from public.payment_events
+                    where order_id = p_order and event = 'refund.successful')
+  );
+end;
+$$;
+
+revoke execute on function public.get_my_refund(uuid) from public, anon;
+grant execute on function public.get_my_refund(uuid) to authenticated;
+
 
 
 

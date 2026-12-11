@@ -221,8 +221,14 @@ try {
     const placed = await gk('/place-order', { cart_id: cartId, payment_details: { payment_method: 'prepaid', payment_amount: got.json.data.cart.total, payment_id: 'KWIKUI0001', payment_instrument: 'upi', pg_payment_trnx_id: 'PGUI1' }, shipping_address: ADDRESS, customer_phone: '9876543210' });
     check('GoKwik places the paid order with the store', placed.json.status === 'success', JSON.stringify(placed.json));
     await fire(page, 'order-complete');
-    check('after payment the order page opens', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}$/.test(location.pathname)));
-    check('order page: says the payment was received', await waitFor(page, () => /Order placed\. Payment received\./.test(document.body.innerText) && /Paid online/.test(document.body.innerText)));
+    check('after payment "Order confirmed" opens', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}\/confirmed$/.test(location.pathname) && document.querySelector('h1')?.textContent === 'Order confirmed'));
+    check('...saying it was paid online', await waitFor(page, () => /Your book is being packed\. ₹[\d,]+ paid online\./.test(document.body.innerText) && /Paid online/.test(document.querySelector('.oc-facts')?.innerText ?? ''), 6000));
+    await sleep(800);
+    const profile = await one(`select full_name, phone, address, city, state, pincode from public.users where id = $1`, [USERS['reader@example.com'].id]);
+    check("the address from GoKwik's form is saved on the customer's account", profile.full_name === 'Asha Rao' && profile.address.startsWith('12 MG Road, Near City Palace') && profile.city === 'Udaipur' && profile.state === 'Rajasthan' && profile.pincode === '313001' && profile.phone === '9876543210', JSON.stringify(profile));
+    await page.screenshot({ path: path.join(SHOTS, 'gokwik-order-confirmed-1280.png'), fullPage: true });
+    await page.$$eval('a', (as) => as.find((a) => a.textContent === 'View order').click());
+    check('View order opens the order page', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}$/.test(location.pathname) && /Paid online/.test(document.body.innerText), 10000));
     check('order page: shown as Paid', (await page.$eval('.page-head .status', (e) => e.textContent.trim()).catch(() => null)) === 'Paid');
     check('order page: a prepaid order can be cancelled before pickup', /Cancel order/i.test(await page.$eval('main', (m) => m.innerText)));
     check('the ordered book left the cart', await waitFor(page, () => !localStorage.getItem('kitaab_cart_v2') || !/"[0-9a-f-]{36}"/.test(localStorage.getItem('kitaab_cart_v2')), 3000), await page.evaluate(() => localStorage.getItem('kitaab_cart_v2')));
@@ -252,7 +258,8 @@ try {
     });
     check('GoKwik places a cash on delivery order with a discount', cod.json.status === 'success', JSON.stringify(cod.json));
     await fire(page, 'checkout-close');
-    check('closing GoKwik after the order was placed still opens the order', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}$/.test(location.pathname)));
+    check('closing GoKwik after the order was placed still confirms the order', await waitFor(page, () => /^\/orders\/[0-9a-f-]{36}\/confirmed$/.test(location.pathname)));
+    await goto(page, new URL(page.url()).pathname.replace(/\/confirmed$/, ''));
     const due = got2.json.data.cart.total - 20;
     check('order page: discount, order total and the cash to pay', await waitFor(page, (amount) => /Offer discount/.test(document.body.innerText) && /Order total/.test(document.body.innerText) && new RegExp(`Pay ₹\\s?${amount.toLocaleString('en-IN')} in cash`).test(document.body.innerText), 6000, due), await page.evaluate(() => document.querySelector('.summary')?.innerText));
     await page.screenshot({ path: path.join(SHOTS, 'gokwik-order-cod-discount-1280.png'), fullPage: true });
