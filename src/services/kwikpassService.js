@@ -1,13 +1,15 @@
 import { loadSupabase } from '../clients/supabase';
 import { previewMode } from '../preview/mode';
-import { SITE } from '../utils/release';
+import { RELEASE, SITE } from '../utils/release';
 
 // Mobile number login through GoKwik's KwikPass. It is on only where the site was built
 // with a KwikPass merchant id:
 //   VITE_KWIKPASS_MID   the merchant id GoKwik gave for KwikPass (public)
 //   VITE_KWIKPASS_ENV   'production' for the live site; anything else means the sandbox
 // The test shop (staging) follows VITE_KWIKPASS_ENV too (GoKwik's production check runs
-// there). The admin panel never loads it.
+// there). The admin panel never loads it. The live store (Vercel production) also needs
+// the launch switch VITE_KWIKPASS_LIVE=on, so its values can be in place before launch
+// without customers seeing mobile login. Every other build ignores the switch.
 //
 // How a login works: GoKwik's script sends the OTP and checks it. When the OTP is right it
 // gives us a sealed token (kpToken) holding the number. The `kwikpass` Edge Function opens
@@ -21,7 +23,9 @@ const SDK_URL =
     : 'https://sandbox.pdp.gokwik.co/kwikpass/plugin/build/kp-custom-merchant.js';
 const LOAD_TIMEOUT_MS = 15000;
 
-export const kwikpassEnabled = !previewMode && SITE === 'store' && /^[a-z0-9]{6,40}$/i.test(MID);
+const LAUNCHED = RELEASE.env !== 'production' || import.meta.env.VITE_KWIKPASS_LIVE === 'on';
+
+export const kwikpassEnabled = !previewMode && SITE === 'store' && LAUNCHED && /^[a-z0-9]{6,40}$/i.test(MID);
 
 const GENERIC = 'Mobile number login is not working right now. Please try again, or log in with your email.';
 

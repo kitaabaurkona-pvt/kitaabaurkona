@@ -59,6 +59,13 @@ async function buildAndServe(outDir, port, args, env) {
 }
 const preview = await buildAndServe(BUILD, PORT, [], { VITE_GOKWIK_MID: MID });
 const stagingPreview = await buildAndServe(STAGING_BUILD, STAGING_PORT, ['--mode', 'staging'], { VITE_GOKWIK_MID: MID, VITE_GOKWIK_ENV: 'production' });
+// The live store as Vercel builds it from main, with every GoKwik value in place: first
+// with the launch switches off (customers must see nothing of GoKwik), then on.
+const LIVE_ENV = { VERCEL_ENV: 'production', VERCEL_GIT_COMMIT_REF: 'main', VITE_GOKWIK_MID: MID, VITE_GOKWIK_ENV: 'production', VITE_KWIKPASS_MID: MID, VITE_KWIKPASS_ENV: 'production' };
+const HELD_BASE = 'http://localhost:5206';
+const LAUNCHED_BASE = 'http://localhost:5207';
+const heldPreview = await buildAndServe(path.join(SHOTS, 'gokwik-live-held-build'), 5206, [], { ...LIVE_ENV, VITE_GOKWIK_LIVE: '', VITE_KWIKPASS_LIVE: '' });
+const launchedPreview = await buildAndServe(path.join(SHOTS, 'gokwik-live-on-build'), 5207, [], { ...LIVE_ENV, VITE_GOKWIK_LIVE: 'on', VITE_KWIKPASS_LIVE: 'on' });
 
 // ---------- Fake Supabase, and the real gokwik function in this process ----------
 const db = await createBackend({ schemaPath: path.join(ROOT, 'supabase', 'schema.sql'), books: await fetchPublicBooks(path.join(ROOT, '.env.local')) });
@@ -134,7 +141,11 @@ const clickPay = (page) => page.$$eval('main .btn-primary', (bs) => bs.find((b) 
 
 async function signIn(page) {
   await goto(page, '/sign-in');
-  await waitSel(page, '#email');
+  await waitSel(page, '#email, #login-tab-email');
+  if (await page.$('#login-tab-email')) {
+    await page.click('#login-tab-email');
+    await waitSel(page, '#email');
+  }
   await page.type('#email', 'reader@example.com');
   await page.type('#password', 'reader-pass-1');
   await page.click('button[type=submit]');
@@ -293,6 +304,40 @@ try {
     siteBase = BASE;
   }
 
+  // ---------- The live store's launch switches ----------
+  for (const [label, base, launched] of [['switches off', HELD_BASE, false], ['switches on', LAUNCHED_BASE, true]]) {
+    siteBase = base;
+    {
+      const { page, ctx, sdkRequests } = await newPage();
+      await goto(page, '/sign-in');
+      await waitSel(page, '#email, #login-tab-email');
+      await sleep(1500);
+      const mobileTab = (await page.$('#login-tab-mobile')) !== null;
+      const kp = sdkRequests.some((u) => u.includes('kp-custom-merchant'));
+      const merchantInfo = await page.evaluate(() => window.merchantInfo?.mid ?? null);
+      check(`live store, ${label}: mobile number login ${launched ? 'shown' : 'hidden'}, GoKwik's login script ${launched ? 'loaded' : 'not loaded'}`, mobileTab === launched && kp === launched && (merchantInfo === MID) === launched, JSON.stringify({ mobileTab, kp, merchantInfo, sdkRequests }));
+      await ctx.close();
+    }
+    {
+      const { page, ctx, sdkRequests } = await newPage();
+      await signIn(page);
+      await toCheckout(page);
+      await waitSel(page, '.line-list .line');
+      const own = (await waitSel(page, '#ship-name', launched ? 1500 : 8000)) && (await payButton(page)) === 0;
+      const gk = (await payButton(page)) === 1 && (await page.$('#ship-name')) === null;
+      check(`live store, ${label}: checkout is ${launched ? 'GoKwik' : "the store's own cash on delivery form"}`, launched ? gk : own, JSON.stringify({ own, gk }));
+      if (!launched) check('live store, switches off: nothing is loaded from GoKwik', sdkRequests.length === 0, JSON.stringify(sdkRequests));
+      else {
+        await clickPay(page);
+        const opened = await waitFor(page, () => window.__gk?.inits.length === 1);
+        const env = opened ? await page.evaluate(() => window.__gk.inits[0].environment) : null;
+        check('live store, switches on: GoKwik opens in production', opened && env === 'production' && sdkRequests.includes('https://pdp.gokwik.co/v4/build/gokwik.js') && !sdkRequests.some((u) => u.includes('sandbox')), JSON.stringify({ env, sdkRequests }));
+      }
+      await ctx.close();
+    }
+  }
+  siteBase = BASE;
+
   // ---------- Phone width ----------
   for (const width of [320, 375, 768]) {
     const { page, ctx } = await newPage({ width, height: 800 });
@@ -308,6 +353,8 @@ try {
   await browser.close();
   preview.kill();
   stagingPreview.kill();
+  heldPreview.kill();
+  launchedPreview.kill();
   await db.close();
 }
 

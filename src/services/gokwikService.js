@@ -1,5 +1,6 @@
 import { loadSupabase } from '../clients/supabase';
 import { previewMode } from '../preview/mode';
+import { RELEASE } from '../utils/release';
 import { unwrap } from './request';
 
 // GoKwik's checkout (address, online payment and cash on delivery in one popup). It is
@@ -12,13 +13,17 @@ import { unwrap } from './request';
 // The test shop (staging) follows VITE_GOKWIK_ENV too: GoKwik's go-live check runs their
 // production keys there. Orders made with production are real (live database, real
 // stock, real payments); the test shop's bar says so.
+// The live store (Vercel production) also needs the launch switch VITE_GOKWIK_LIVE=on,
+// so its GoKwik values can be in place before launch while customers still see the
+// store's own checkout. Every other build ignores the switch.
 const MID = (import.meta.env.VITE_GOKWIK_MID ?? '').trim();
+const LAUNCHED = RELEASE.env !== 'production' || import.meta.env.VITE_GOKWIK_LIVE === 'on';
 const ENVIRONMENT = import.meta.env.VITE_GOKWIK_ENV === 'production' ? 'production' : 'sandbox';
 export const GOKWIK_ENVIRONMENT = ENVIRONMENT;
 const SDK_URL = ENVIRONMENT === 'production' ? 'https://pdp.gokwik.co/v4/build/gokwik.js' : 'https://sandbox.pdp.gokwik.co/v4/build/gokwik.js';
 const LOAD_TIMEOUT_MS = 10000;
 
-export const gokwikEnabled = !previewMode && /^[a-z0-9]{6,40}$/i.test(MID);
+export const gokwikEnabled = !previewMode && LAUNCHED && /^[a-z0-9]{6,40}$/i.test(MID);
 
 // Saves the books of this order as a checkout cart and returns its id. Only book ids and
 // quantities are sent; the database prices the cart itself.
